@@ -11,7 +11,7 @@
   if (!C || !C.isNativePlatform || !C.isNativePlatform()) return;
   const plugin = (n) => (C.registerPlugin ? C.registerPlugin(n) : C.Plugins[n]);
   const BG = plugin('BackgroundGeolocation'), Geo = plugin('Geolocation'), TTS = plugin('TextToSpeech');
-  const Share = plugin('Share'), Awake = plugin('KeepAwake'), App = plugin('App');
+  const Share = plugin('Share'), Awake = plugin('KeepAwake'), App = plugin('App'), Notif = plugin('LocalNotifications');
   const en = () => (typeof LANG !== 'undefined' ? LANG : (navigator.language || '')).startsWith('en');
   window.BB_NATIVE = true;
   document.documentElement.classList.add('native-app');
@@ -76,6 +76,9 @@
       watches.set(id, w);
       (async () => {
         if (!(await ensurePermission())) { fail?.(err(1, 'denied')); return; }
+        // Android 13+: the "Navegando" notification only shows if notifications are allowed. Ask once; a "no"
+        // doesn't stop navigation (the GPS still runs, the notice is just hidden).
+        try { if ((await Notif.checkPermissions()).display.startsWith('prompt')) await Notif.requestPermissions(); } catch { /* older Android or no plugin */ }
         try {
           const bg = await BG.addWatcher({
             backgroundTitle: 'Bogotá Bici',
