@@ -1,0 +1,15 @@
+{
+  "appId": "io.github.sergiofrfo_google.bogotabici",
+  "appName": "Bogotá Bici",
+  "webDir": "www",
+  "backgroundColor": "#0F766E",
+  "appendUserAgent": "BogotaBiciAndroid",
+  "server": {
+    "url": "https://sergiofrfo-google.github.io/bogota-bici/",
+    "androidScheme": "https"
+  },
+  "android": {
+    "useLegacyBridge": true,
+    "adjustMarginsForEdgeToEdge": "auto"
+  }
+}

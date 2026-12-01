@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Bogotá Bici</string>
+    <string name="title_activity_main">Bogotá Bici</string>
+    <string name="package_name">io.github.sergiofrfo_google.bogotabici</string>
+    <string name="custom_url_scheme">io.github.sergiofrfo_google.bogotabici</string>
+    <!-- Notification shown while navigating (keeps the GPS on with the screen locked) -->
+    <string name="capacitor_background_geolocation_notification_channel_name">Navegación</string>
+    <string name="capacitor_background_geolocation_notification_icon">drawable/ic_stat_bike</string>
+    <string name="capacitor_background_geolocation_notification_color">#0F766E</string>
+</resources>

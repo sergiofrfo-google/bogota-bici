@@ -1,0 +1,80 @@
+# Builds the Bogotá Bici Android app (android-app/) into an APK you can install directly on a phone.
+# - Every run keeps the APK as a downloadable artifact on the run page (for 30 days).
+# - On main it also updates the "Android app" release, so the latest APK is always at
+#   https://github.com/sergiofrfo-google/bogota-bici/releases/latest/download/bogota-bici.apk
+# The app opens the live website, so most app changes (app.js, style.css...) need no new APK:
+# only changes under android-app/ do.
+name: Android app
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['android-app/**', '.github/workflows/android.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: android-app/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Install and copy the plugins into the Android project
+        working-directory: android-app
+        run: |
+          npm ci
+          npx cap sync android
+      - name: Build the APK
+        working-directory: android-app/android
+        env:
+          # Signing key: the private one from the repository secrets when it exists; otherwise the test key
+          # in android-app/ (stable, so each new APK installs over the old one, but public: fine for
+          # testing with friends, replace before a wide release).
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export BB_KEYSTORE="$RUNNER_TEMP/release.keystore" BB_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" BB_KEY_ALIAS="$KEY_ALIAS" BB_KEY_PASSWORD="$KEY_PASSWORD"
+          else
+            export BB_KEYSTORE="$GITHUB_WORKSPACE/android-app/test-signing.keystore" BB_KEYSTORE_PASSWORD=android BB_KEY_ALIAS=androiddebugkey BB_KEY_PASSWORD=android
+          fi
+          export BB_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER)) BB_VERSION_NAME="1.0.$GITHUB_RUN_NUMBER"
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/bogota-bici.apk"
+          ls -la "$GITHUB_WORKSPACE/bogota-bici.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bogota-bici-apk
+          path: bogota-bici.apk
+          retention-days: 30
+      - name: Publish the APK on the "Android app" release (main only)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Bogotá Bici para Android, versión 1.0.${GITHUB_RUN_NUMBER}. Descarga bogota-bici.apk en el teléfono y ábrelo para instalar (Android pide permitir instalar apps de esta fuente)."
+          if gh release view android --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload android bogota-bici.apk --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit android --notes "$notes" --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create android bogota-bici.apk --title "Android app" --notes "$notes" --latest --repo "$GITHUB_REPOSITORY"
+          fi
