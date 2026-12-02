@@ -33,8 +33,10 @@
     if (s !== 'granted') { deniedBanner(); return false; }
     return true;
   }
+  window.BB_openSettings = () => BG.openSettings().catch(() => {});
   function deniedBanner() {
-    if (document.getElementById('bbPerm')) return;
+    // app.js has its own location pop-up (with an "Abrir ajustes" button in the app): no banner on top of it
+    if (document.getElementById('bbPerm') || document.getElementById('locDlg')) return;
     const d = document.createElement('div');
     d.id = 'bbPerm';
     d.setAttribute('role', 'alert');
