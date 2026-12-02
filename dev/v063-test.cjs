@@ -171,6 +171,29 @@ async function openRoute(page) {
     await ctx.close();
   }
   }
+  // ---------------------------------------------------------------- 4b. permission lost mid-ride: the trip pauses and resumes, it is not logged twice
+  {
+    const { ctx, page } = await newPage(b, { userAgent: UA.android, permissions: ['geolocation'], geolocation: HOME });
+    await ctx.route('**/*', router);
+    await openRoute(page);
+    await page.tap('[data-act="nav"]');
+    await page.waitForFunction(() => N.on, null, { timeout: 15000 }).catch(() => {});
+    await page.evaluate(() => { N.progress = 1200; N.idx = 20; window.__rides = 0; const lr = logRide; window.logRide = (...a) => { window.__rides++; return lr(...a); }; });
+    await page.evaluate(() => onPosErr({ code: 1 }));
+    await page.waitForTimeout(300);
+    let st = await page.evaluate(() => ({ on: N.on, watch: N.watch, progress: N.progress, t0: N.t0 }));
+    check('permission lost mid-ride: help pop-up, trip paused (not ended)', (await dlg(page))?.kind === 'blocked' && st.on && st.watch == null && st.progress === 1200, JSON.stringify(st));
+    await page.tap('[data-loc="retry"]');
+    await page.waitForTimeout(800);
+    const st2 = await page.evaluate(() => ({ on: N.on, watch: N.watch, t0: N.t0 }));
+    check('Try again resumes the same trip with GPS', st2.on && st2.watch != null && st2.t0 === st.t0 && !(await dlg(page)), JSON.stringify(st2));
+    await page.evaluate(() => onPosErr({ code: 1 }));
+    await page.waitForTimeout(300);
+    await page.tap('[data-loc="no"]');
+    await page.waitForTimeout(300);
+    check('Close ends the trip', !(await page.evaluate(() => N.on)));
+    await ctx.close();
+  }
   // ---------------------------------------------------------------- 5. already explained once: next time straight to the browser question
   {
     const { ctx, page } = await newPage(b, { userAgent: UA.iphone });

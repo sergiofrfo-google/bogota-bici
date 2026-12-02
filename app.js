@@ -1562,7 +1562,17 @@ function stopNav(arrived) {
   drawRoutes(true);
 }
 function onPosErr(e) {
-  if (e.code === 1) { stopNav(); locDialog('blocked', 'nav').then((ok) => { if (ok) startNav(); }); }
+  if (e.code === 1) {
+    // pause the trip (keep progress and what was ridden), and resume it if the rider turns location back on
+    if (N.watch != null) navigator.geolocation.clearWatch(N.watch);
+    N.watch = null;
+    setNavText(L('Sin permiso de ubicación'), '');
+    locDialog('blocked', 'nav').then((ok) => {
+      if (!N.on) return;
+      if (ok && N.watch == null) N.watch = navigator.geolocation.watchPosition(onPos, onPosErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+      else if (!ok) stopNav();
+    });
+  }
   else setNavText(L('Sin señal GPS…'), L('Sigue la línea en el mapa.'));
 }
 // nearest point on the route, searching first around the last known position

@@ -216,6 +216,7 @@ const EN = {
   'Sigue la línea en el mapa.': 'Follow the line on the map.',
   // location permission pop-up
   'Activa tu ubicación': 'Turn on your location',
+  'Sin permiso de ubicación': 'No location permission',
   'Para guiarte giro a giro, Bogotá Bici necesita saber dónde estás mientras pedaleas.': 'To guide you turn by turn, Bogotá Bici needs to know where you are while you ride.',
   'Para empezar la ruta donde estás, Bogotá Bici necesita tu ubicación.': 'To start the route where you are, Bogotá Bici needs your location.',
   'Para mostrarte en el mapa, Bogotá Bici necesita tu ubicación.': 'To show you on the map, Bogotá Bici needs your location.',
