@@ -645,6 +645,124 @@ function drawVia() {
   });
 }
 
+// ---------------------------------------------------------------- location permission
+// Browsers ask for location only when a page requests it, and once a rider says no (or the phone's location
+// is off) they never ask again: the page has to say where to turn it back on. So before using the GPS:
+// - already allowed: go straight on;
+// - never asked: a short pop-up says why; its Allow button makes the browser show its own question;
+// - blocked: a pop-up with steps for this phone and browser, and Try again.
+function locPermState() {
+  try { return navigator.permissions.query({ name: 'geolocation' }).then((s) => s.state, () => 'unknown'); } catch { return Promise.resolve('unknown'); }
+}
+// Ask the browser (shows its own question when it still can). 'ok' also covers "allowed but no fix yet".
+function askBrowserLoc() {
+  return new Promise((ok) => navigator.geolocation.getCurrentPosition(() => ok('ok'), (e) => ok(e.code === 1 ? 'denied' : 'ok'),
+    { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 }));
+}
+function locDevice() {
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const android = /Android/.test(ua);
+  const browser = /CriOS/.test(ua) ? 'Chrome' : /FxiOS|Firefox/.test(ua) ? 'Firefox' : /EdgiOS|EdgA|Edg\//.test(ua) ? 'Edge'
+    : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /Chrome/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : '';
+  return { ios, android, browser };
+}
+// Step-by-step help for the rider's phone and browser (labels as the phone shows them in Spanish / English)
+function locSteps() {
+  const { ios, android, browser } = locDevice();
+  if (ios && browser === 'Safari') return [
+    L('En la barra de la dirección, toca el ícono de la izquierda (<b>aA</b> o <b>☰</b>) → <b>Configuración del sitio web</b> → <b>Ubicación</b> → <b>Permitir</b>.'),
+    L('Si no funciona: abre <b>Ajustes</b> del iPhone → <b>Privacidad y seguridad</b> → <b>Localización</b>. Debe estar activada, y en <b>Sitios web de Safari</b> elige <b>Al usar la app</b>.'),
+    L('Vuelve aquí y toca <b>Reintentar</b>.'),
+  ];
+  if (ios) return [
+    L('Abre <b>Ajustes</b> del iPhone → <b>Privacidad y seguridad</b> → <b>Localización</b>. Debe estar activada.'),
+    L('En esa misma lista toca <b>{b}</b> y elige <b>Al usar la app</b>.', { b: browser || 'tu navegador' }),
+    L('Vuelve aquí y toca <b>Reintentar</b>. Si sigue bloqueada, toca el ícono junto a la dirección y permite la ubicación.'),
+  ];
+  if (android) return [
+    L('Toca el ícono a la izquierda de la dirección (<b>⚙</b> o el candado) → <b>Permisos</b> → <b>Ubicación</b> → <b>Permitir</b>.'),
+    L('Revisa que la ubicación del teléfono esté encendida: desliza desde arriba de la pantalla y toca <b>Ubicación</b>.'),
+    browser === 'Chrome' || !browser
+      ? L('Si no ves el ícono: en Chrome toca <b>⋮</b> → <b>Configuración</b> → <b>Configuración de sitios</b> → <b>Ubicación</b>, y permite esta página. Luego toca <b>Reintentar</b>.')
+      : L('Vuelve aquí y toca <b>Reintentar</b>.'),
+  ];
+  return [
+    L('Toca o haz clic en el ícono junto a la dirección (el candado) → <b>Ubicación</b> → <b>Permitir</b>.'),
+    L('Revisa que la ubicación del dispositivo esté encendida.'),
+    L('Vuelve aquí y toca <b>Reintentar</b>.'),
+  ];
+}
+const LOC_WHY = {
+  nav: 'Para guiarte giro a giro, Bogotá Bici necesita saber dónde estás mientras pedaleas.',
+  origin: 'Para empezar la ruta donde estás, Bogotá Bici necesita tu ubicación.',
+  map: 'Para mostrarte en el mapa, Bogotá Bici necesita tu ubicación.',
+};
+// Shows the pop-up; resolves true when location can be used, false when the rider closes it.
+function locDialog(kind, why) {
+  const back = $('locDlg'), body = $('locBody');
+  locDialog.close?.(false);
+  return new Promise((resolve) => {
+    const prevFocus = document.activeElement;
+    const close = (v) => {
+      back.hidden = true; body.innerHTML = ''; locDialog.close = null;
+      document.removeEventListener('keydown', onKey);
+      try { prevFocus?.focus?.({ preventScroll: true }); } catch { /* ignore */ }
+      resolve(v);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') close(false); };
+    locDialog.close = close;
+    document.addEventListener('keydown', onKey);
+    const render = (k, note = '') => {
+      back.dataset.kind = k;
+      if (k === 'ask') body.innerHTML = `
+        <div class="dlg-icon">${ICONS.locate}</div>
+        <h2 id="locTitle">${L('Activa tu ubicación')}</h2>
+        <p>${L(LOC_WHY[why] || LOC_WHY.map)}</p>
+        <p class="sub">${L('Tu navegador te va a preguntar. Toca <b>Permitir</b>.')}</p>
+        <div class="stack"><button class="btn primary" data-loc="allow">${L('Permitir ubicación')}</button><button class="btn" data-loc="no">${L('Ahora no')}</button></div>`;
+      else body.innerHTML = `
+        <div class="dlg-icon warn">${ICONS.locate}</div>
+        <h2 id="locTitle">${L(k === 'none' ? 'Tu navegador no permite ubicación' : 'La ubicación está bloqueada')}</h2>
+        <p>${L(k === 'none' ? 'Abre esta página en Chrome o Safari para usar el GPS.' : 'El navegador ya no vuelve a preguntar, así que hay que activarla a mano:')}</p>
+        ${k === 'none' ? '' : `<ol class="dlg-steps">${locSteps().map((s) => `<li>${s}</li>`).join('')}</ol>`}
+        ${note ? `<p class="dlg-note" role="alert">${note}</p>` : ''}
+        <div class="stack">${k === 'none' ? '' : `<button class="btn primary" data-loc="retry">${L('Reintentar')}</button>`}<button class="btn" data-loc="no">${L('Cerrar')}</button></div>`;
+      back.hidden = false;
+      body.querySelector('.btn')?.focus({ preventScroll: true });
+    };
+    body.onclick = async (e) => {
+      const b = e.target.closest('[data-loc]');
+      if (!b) return;
+      if (b.dataset.loc === 'no') { track('loc_dialog', { kind: back.dataset.kind, why, answer: 'no' }); return close(false); }
+      LS.set('bb_locasked', 1);
+      for (const x of body.querySelectorAll('.btn')) x.disabled = true;
+      b.textContent = L('Esperando tu respuesta…');
+      const r = await askBrowserLoc();
+      if (locDialog.close !== close) return; // closed meanwhile
+      track('loc_dialog', { kind: back.dataset.kind, why, answer: r });
+      if (r === 'ok') return close(true);
+      render('blocked', back.dataset.kind === 'ask' ? '' : L('Sigue bloqueada. Si ya cambiaste el permiso, recarga la página.'));
+    };
+    back.onclick = (e) => { if (e.target === back) close(false); };
+    render(kind);
+  });
+}
+// Resolves true when the GPS can be used, asking (with our pop-up first) when needed.
+async function ensureLocation(why) {
+  if (SIM) return true;
+  if (!navigator.geolocation) return locDialog('none', why);
+  const st = await locPermState();
+  if (st === 'granted') return true;
+  if (st === 'denied') return locDialog('blocked', why);
+  // already explained once: let the browser ask straight away (iPhones ask again every day)
+  if (LS.get('bb_locasked', 0)) {
+    if (await askBrowserLoc() === 'ok') return true;
+    return locDialog('blocked', why);
+  }
+  return locDialog('ask', why);
+}
+
 // ---------------------------------------------------------------- search
 let suggestFor = null, suggestTimer = null;
 const INPUT = { A: 'from', B: 'to', V: 'via' };
@@ -657,15 +775,16 @@ function getPos(precise, ms) {
 }
 async function useMyLocation(which = 'A', quiet = false) {
   hideSuggest();
-  if (!navigator.geolocation) { if (!quiet) toast(L('Tu navegador no permite ubicación.')); return false; }
+  if (!navigator.geolocation) { if (!quiet) locDialog('none', 'origin'); return false; }
+  if (!quiet && !(await ensureLocation('origin'))) return false;
   if (!quiet) toast(L('Buscando tu ubicación…'));
   const inp = $(INPUT[which]), typed0 = inp.value;
   let ll = null;
   try { ll = await getPos(true, 8000); } catch (e) {
-    if (e?.code === 1) { if (!quiet) toast(L('Bloqueaste la ubicación para esta página. Actívala en los permisos del navegador (el candado junto a la dirección).'), 6000); return false; }
+    if (e?.code === 1) { if (!quiet && await locDialog('blocked', 'origin')) return useMyLocation(which); return false; }
     try { ll = await getPos(false, 8000); } catch { /* below */ }
   }
-  if (!ll) { if (!quiet) toast(L('No pude obtener tu ubicación. Revisa los permisos.')); return false; }
+  if (!ll) { if (!quiet) toast(L('No pude obtener tu ubicación. Revisa que la ubicación del teléfono esté encendida.'), 5000); return false; }
   // the rider picked a point or started typing while we waited: keep theirs
   if (quiet && (S[which] || inp.value !== typed0 || document.activeElement === inp)) return false;
   document.activeElement?.blur?.();
@@ -1088,7 +1207,7 @@ async function share() {
 
 // sheet actions
 function wireSheet() {
-  $('sheetBody').addEventListener('click', (e) => {
+  $('sheetBody').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]');
     if (!b || b.disabled) return;
     const act = b.dataset.act;
@@ -1098,7 +1217,7 @@ function wireSheet() {
     else if (act === 'selTramo') selectTramo(+b.dataset.i);
     else if (act === 'selTurn') selectTurn(+b.dataset.i);
     else if (act === 'back' || act === 'backRoute') { S.sel = null; show(cur() ? 'route' : null); drawRoutes(true); }
-    else if (act === 'nav') startNav();
+    else if (act === 'nav') { if (await ensureLocation('nav') && !N.on) startNav(); }
     else if (act === 'clear') clearAll();
     else if (act === 'retry') computeRoutes();
     else if (act === 'altRoute') nextAlternative();
@@ -1443,7 +1562,17 @@ function stopNav(arrived) {
   drawRoutes(true);
 }
 function onPosErr(e) {
-  if (e.code === 1) { toast(L('Sin permiso de ubicación. Actívalo en el navegador para navegar.'), 5000); stopNav(); }
+  if (e.code === 1) {
+    // pause the trip (keep progress and what was ridden), and resume it if the rider turns location back on
+    if (N.watch != null) navigator.geolocation.clearWatch(N.watch);
+    N.watch = null;
+    setNavText(L('Sin permiso de ubicación'), '');
+    locDialog('blocked', 'nav').then((ok) => {
+      if (!N.on) return;
+      if (ok && N.watch == null) N.watch = navigator.geolocation.watchPosition(onPos, onPosErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+      else if (!ok) stopNav();
+    });
+  }
   else setNavText(L('Sin señal GPS…'), L('Sigue la línea en el mapa.'));
 }
 // nearest point on the route, searching first around the last known position
@@ -1985,7 +2114,7 @@ async function init() {
     if (S.A && S.B) computeRoutes();
   });
   $('gps').addEventListener('click', () => useMyLocation('A'));
-  $('locateBtn').addEventListener('click', () => { S.fit = null; geoCtl.trigger(); });
+  $('locateBtn').addEventListener('click', async () => { S.fit = null; if (await ensureLocation('map')) geoCtl.trigger(); });
   $('layersBtn').addEventListener('click', () => show(S.view === 'layers' ? (cur() ? 'route' : null) : 'layers'));
   $('reportFab').addEventListener('click', startReport);
   syncReports();

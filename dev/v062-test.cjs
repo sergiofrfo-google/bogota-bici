@@ -121,8 +121,8 @@ const HOME = { latitude: 4.7180065, longitude: -74.0368149 };
     await page.waitForTimeout(2500);
     await page.tap('#gps');
     await page.waitForTimeout(1500);
-    const t = await page.evaluate(() => document.getElementById('toast')?.textContent || '');
-    check('blocked location explains how to turn it on', /Bloqueaste|No pude/.test(t), t);
+    const t = await page.evaluate(() => { const d = document.getElementById('locDlg'); return d && !d.hidden ? d.innerText : document.getElementById('toast')?.textContent || ''; });
+    check('blocked location explains how to turn it on', /ubicación|No pude/i.test(t), t.slice(0, 80));
     await ctx.close();
   }
 
