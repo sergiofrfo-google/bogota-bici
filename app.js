@@ -670,6 +670,11 @@ function locDevice() {
 // Step-by-step help for the rider's phone and browser (labels as the phone shows them in Spanish / English)
 function locSteps() {
   const { ios, android, browser } = locDevice();
+  if (window.BB_NATIVE) return [ // the Android app (native.js): the permission lives in the phone's settings for the app
+    L('Toca <b>Abrir ajustes</b> → <b>Permisos</b> → <b>Ubicación</b> → <b>Permitir solo mientras se usa la app</b>.'),
+    L('Revisa que la ubicación del teléfono esté encendida: desliza desde arriba de la pantalla y toca <b>Ubicación</b>.'),
+    L('Vuelve aquí y toca <b>Reintentar</b>.'),
+  ];
   if (ios && browser === 'Safari') return [
     L('En la barra de la dirección, toca el ícono de la izquierda (<b>aA</b> o <b>☰</b>) → <b>Configuración del sitio web</b> → <b>Ubicación</b> → <b>Permitir</b>.'),
     L('Si no funciona: abre <b>Ajustes</b> del iPhone → <b>Privacidad y seguridad</b> → <b>Localización</b>. Debe estar activada, y en <b>Sitios web de Safari</b> elige <b>Al usar la app</b>.'),
@@ -719,7 +724,7 @@ function locDialog(kind, why) {
         <div class="dlg-icon">${ICONS.locate}</div>
         <h2 id="locTitle">${L('Activa tu ubicación')}</h2>
         <p>${L(LOC_WHY[why] || LOC_WHY.map)}</p>
-        <p class="sub">${L('Tu navegador te va a preguntar. Toca <b>Permitir</b>.')}</p>
+        <p class="sub">${L(window.BB_NATIVE ? 'El teléfono te va a preguntar. Toca <b>Permitir</b>.' : 'Tu navegador te va a preguntar. Toca <b>Permitir</b>.')}</p>
         <div class="stack"><button class="btn primary" data-loc="allow">${L('Permitir ubicación')}</button><button class="btn" data-loc="no">${L('Ahora no')}</button></div>`;
       else body.innerHTML = `
         <div class="dlg-icon warn">${ICONS.locate}</div>
@@ -727,13 +732,14 @@ function locDialog(kind, why) {
         <p>${L(k === 'none' ? 'Abre esta página en Chrome o Safari para usar el GPS.' : 'El navegador ya no vuelve a preguntar, así que hay que activarla a mano:')}</p>
         ${k === 'none' ? '' : `<ol class="dlg-steps">${locSteps().map((s) => `<li>${s}</li>`).join('')}</ol>`}
         ${note ? `<p class="dlg-note" role="alert">${note}</p>` : ''}
-        <div class="stack">${k === 'none' ? '' : `<button class="btn primary" data-loc="retry">${L('Reintentar')}</button>`}<button class="btn" data-loc="no">${L('Cerrar')}</button></div>`;
+        <div class="stack">${window.BB_NATIVE && k !== 'none' ? `<button class="btn primary" data-loc="settings">${L('Abrir ajustes')}</button>` : ''}${k === 'none' ? '' : `<button class="btn${window.BB_NATIVE ? '' : ' primary'}" data-loc="retry">${L('Reintentar')}</button>`}<button class="btn" data-loc="no">${L('Cerrar')}</button></div>`;
       back.hidden = false;
       body.querySelector('.btn')?.focus({ preventScroll: true });
     };
     body.onclick = async (e) => {
       const b = e.target.closest('[data-loc]');
       if (!b) return;
+      if (b.dataset.loc === 'settings') { window.BB_openSettings?.(); return; }
       if (b.dataset.loc === 'no') { track('loc_dialog', { kind: back.dataset.kind, why, answer: 'no' }); return close(false); }
       LS.set('bb_locasked', 1);
       for (const x of body.querySelectorAll('.btn')) x.disabled = true;
