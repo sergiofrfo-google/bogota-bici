@@ -1,0 +1,38 @@
+# Refreshes data/ciclovia.geojson (the Sunday/holiday Ciclovía network) from OpenStreetMap every month,
+# and publishes it to the live app (main and gh-pages) when something changed.
+name: Refresh Ciclovía network
+
+on:
+  schedule:
+    - cron: '17 10 1 * *'  # 1st of each month, 5:17 AM in Bogotá
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['scripts/fetch-ciclovia.mjs', 'data/ciclovia-changes.json', '.github/workflows/ciclovia.yml']
+
+permissions:
+  contents: write
+
+concurrency: ciclovia
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node scripts/fetch-ciclovia.mjs
+      - name: Publish if changed
+        run: |
+          git add data/ciclovia.geojson
+          if git diff --cached --quiet -- data/ciclovia.geojson; then echo "No changes"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh Ciclovía network from OpenStreetMap"
+          git push origin HEAD:main
+          git push origin HEAD:gh-pages

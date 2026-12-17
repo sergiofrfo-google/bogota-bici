@@ -298,3 +298,4 @@ body.navigating .topbar, body.navigating .sheet, body.navigating #placePin, body
 .menulang button { flex: 1; height: 40px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; font-weight: 600; font-size: 14px; }
 .menulang button[aria-pressed="true"] { border-color: var(--brand); background: #EAF4F1; color: var(--brand-dark); }
 .chip[hidden] { display: none; }
+.steprow.off { cursor: default; opacity: .75; }

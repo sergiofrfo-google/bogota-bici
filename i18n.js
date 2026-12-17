@@ -295,6 +295,9 @@ const EN = {
   'En Safari, toca Compartir y luego “Agregar a pantalla de inicio”.': 'In Safari, tap Share and then “Add to Home Screen”.',
   'Sin conexión. Tus rutas guardadas, los reportes descargados y el mapa ya visto siguen disponibles.': 'No connection. Your saved routes, downloaded reports and the map you\'ve already seen are still available.',
   // Ciclovía and menu
+  'aún no está dibujado en el mapa': 'not drawn on the map yet',
+  'Recorridos de OpenStreetMap (editado hasta el {d}) con los cambios que anunció la ciudad en 2025 y 2026, como la extensión de la Av. Boyacá a la calle 183 y el desvío por la carrera 15. Nombres y kilómetros: mapa oficial del IDRD. El horario cambia a veces por eventos; confírmalo en': 'Routes from OpenStreetMap (edited up to {d}) plus the changes the city announced in 2025 and 2026, such as the Av. Boyacá extension to Calle 183 and the Carrera 15 detour. Names and km: official IDRD map. Hours sometimes change for events; check',
+  'Recorridos 2026 (OpenStreetMap e IDRD).': '2026 routes (OpenStreetMap and IDRD).',
   'Menú': 'Menu',
   'Ciclovía hoy': 'Ciclovía today',
   'Ciclovía dominical': 'Sunday Ciclovía',
@@ -318,8 +321,6 @@ const EN = {
   'Hoy hay Ciclovía de 7:00 a. m. a 2:00 p. m.': 'Ciclovía today from 7:00 a.m. to 2:00 p.m.',
   'Hoy hay Ciclovía hasta las 2:00 p. m. (quedan {t}).': 'Ciclovía today until 2:00 p.m. ({t} left).',
   'Ir a la más cercana': 'Go to the nearest',
-  'Mapa oficial del IDRD (datos abiertos, actualizado en 2019): pueden faltar tramos nuevos, como los de Suba y la Av. Boyacá a la calle 183. El horario cambia a veces por eventos; confírmalo en': 'Official IDRD map (open data, last updated 2019): newer stretches may be missing, such as the ones in Suba and on Av. Boyacá up to Calle 183. Hours sometimes change for events; check',
-  'Mapa oficial del IDRD.': 'Official IDRD map.',
   'No pude saber dónde estás. Elige el origen arriba.': 'I couldn\'t find where you are. Pick the start above.',
   'No se pudo cargar el mapa de la Ciclovía.': 'Couldn\'t load the Ciclovía map.',
   'Ojo: la Ciclovía no está funcionando ahora; esos tramos tienen carros.': 'Heads up: the Ciclovía isn\'t running now; those stretches have cars.',

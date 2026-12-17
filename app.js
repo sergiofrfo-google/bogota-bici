@@ -1106,7 +1106,7 @@ const VIEWS = {
       <div>
         <label class="toggle"><input type="checkbox" data-pref="voice" ${S.prefs.voice ? 'checked' : ''}><span>${L('Voz durante la navegación')}<small>${L('Anuncia giros y tramos con carros.')}</small></span></label>
         <label class="toggle"><input type="checkbox" data-layer="idu" ${S.layers.idu ? 'checked' : ''}><span class="sw" style="background:var(--idu)"></span><span>${L('Red oficial de ciclorrutas (IDU)')}<small>${L('Datos IDU / IDECA, CC BY 4.0. Acércate para verla.')}</small></span></label>
-        <label class="toggle"><input type="checkbox" data-layer="cv" ${S.layers.cv ? 'checked' : ''}><span class="sw cv"></span><span>${L('Ciclovía (domingos y festivos)')}<small>${L('Mapa oficial del IDRD.')}</small></span></label>
+        <label class="toggle"><input type="checkbox" data-layer="cv" ${S.layers.cv ? 'checked' : ''}><span class="sw cv"></span><span>${L('Ciclovía (domingos y festivos)')}<small>${L('Recorridos 2026 (OpenStreetMap e IDRD).')}</small></span></label>
         <label class="toggle"><input type="checkbox" data-layer="reports" ${S.layers.reports ? 'checked' : ''}><span class="sw" style="background:var(--warn)"></span><span>${L('Reportes')}</span></label>
         <label class="toggle"><input type="checkbox" data-pref="stats" ${S.prefs.stats !== false ? 'checked' : ''}><span>${L('Compartir estadísticas anónimas de uso')}<small>${L('Nos ayuda a mejorar la app y, más adelante, a mostrar las rutas más usadas. No guarda tu nombre ni el inicio y el final de tus recorridos.')}</small></span></label>
       </div>
@@ -1147,8 +1147,10 @@ const VIEWS = {
   ciclovia: () => {
     const st = cvStatus();
     const fs = CV.data?.features || [];
-    const km = (f) => f.geometry.coordinates.reduce((a, p) => a + lineLength(p), 0);
-    const total = fs.reduce((a, f) => a + km(f), 0);
+    // official km per corridor (IDRD); the drawn lines count both carriageways of some avenues
+    const km = (f) => (f.properties.km || f.geometry.coordinates.reduce((a, p) => a + lineLength(p), 0) / 1000) * 1000;
+    const total = (CV.data?.total_km || fs.reduce((a, f) => a + km(f), 0) / 1000) * 1000;
+    const missing = CV.data?.missing || [];
     const sel = CV.sel != null ? fs[CV.sel] : null;
     const items = fs.map((f, i) => `<li><button class="steprow${CV.sel === i ? ' on' : ''}" data-act="cvSel" data-i="${i}"><div class="rail cv"></div><div class="body">
         <div class="top"><span>${esc(f.properties.name)}</span><span>${fmtKm(km(f))}</span></div>
@@ -1160,8 +1162,8 @@ const VIEWS = {
         <div class="row" data-peek><button class="btn" data-act="cvAll">${L('Ver toda la red')}</button><button class="btn primary" data-act="cvGo" data-i="${CV.sel}">${L('Cómo llegar en bici')}</button></div>` : ''}
       <label class="toggle" ${sel ? '' : 'data-peek'}><input type="checkbox" data-cvplan ${S.cvPlan ? 'checked' : ''}><span class="sw cv"></span><span>${L('Planear mis rutas con la Ciclovía')}<small>${L('Agrega la ruta “Por la Ciclovía” y cuenta sus tramos como sin carros.')}</small></span></label>
       ${sel ? '' : `<div class="row"><button class="btn primary" data-act="cvPlan">${ICONS.bike} ${L('Planear un recorrido')}</button><button class="btn" data-act="cvGo">${L('Ir a la más cercana')}</button></div>`}
-      ${CV.data ? `<strong style="font-size:14px">${L('{n} corredores · {km}', { n: fs.length, km: fmtKm(total) })}</strong><ol class="steps">${items}</ol>` : `<div class="row" style="align-items:center;gap:12px"><div class="spin"></div><span>${L('Cargando la Ciclovía…')}</span></div>`}
-      <span class="small">${L('Mapa oficial del IDRD (datos abiertos, actualizado en 2019): pueden faltar tramos nuevos, como los de Suba y la Av. Boyacá a la calle 183. El horario cambia a veces por eventos; confírmalo en')} <a href="https://www.idrd.gov.co" target="_blank" rel="noopener">idrd.gov.co</a>.</span>
+      ${CV.data ? `<strong style="font-size:14px">${L('{n} corredores · {km}', { n: fs.length + missing.length, km: fmtKm(total) })}</strong><ol class="steps">${items}${missing.map((m) => `<li><div class="steprow off"><div class="rail cv"></div><div class="body"><div class="top"><span>${esc(m.name)}</span><span>${fmtKm(m.km * 1000)}</span></div><span class="small">${esc(m.where)} · ${L('aún no está dibujado en el mapa')}</span></div></div></li>`).join('')}</ol>` : `<div class="row" style="align-items:center;gap:12px"><div class="spin"></div><span>${L('Cargando la Ciclovía…')}</span></div>`}
+      <span class="small">${L('Recorridos de OpenStreetMap (editado hasta el {d}) con los cambios que anunció la ciudad en 2025 y 2026, como la extensión de la Av. Boyacá a la calle 183 y el desvío por la carrera 15. Nombres y kilómetros: mapa oficial del IDRD. El horario cambia a veces por eventos; confírmalo en', { d: CV.data?.osm_last_edit ? cvDateText(Date.parse(CV.data.osm_last_edit)).replace(/^[^,]*, /, '') : '2026' })} <a href="https://www.idrd.gov.co" target="_blank" rel="noopener">idrd.gov.co</a>.</span>
     </div>`;
   },
   arrived: () => `<div class="stack">
@@ -2074,8 +2076,8 @@ function applyLayers() {
 }
 
 // ---------------------------------------------------------------- Ciclovía (Sundays and holidays, 7 a.m. to 2 p.m.)
-// The city closes ~130 km of main roads to cars on Sundays and public holidays. data/ciclovia.geojson is the
-// official IDRD map (snapshot made by scripts/fetch-ciclovia.mjs). With "plan with the Ciclovía" on:
+// The city closes ~141 km of main roads to cars on Sundays and public holidays. data/ciclovia.geojson is the 2026
+// network: OpenStreetMap's Ciclovía routes + changes the city announced (scripts/fetch-ciclovia.mjs). With "plan with the Ciclovía" on:
 // - every route counts its stretches on the Ciclovía as car-free (type 'cv', only where OSM said cars or a painted lane);
 // - a fourth route, "Por la Ciclovía", rides along it: BRouter to the best entry point, the Ciclovía itself, BRouter
 //   from the exit. Entry and exit come from a shortest-path search where Ciclovía km "cost" less than km on streets.
@@ -2486,7 +2488,7 @@ async function init() {
     map.addLayer({ id: 'idu-line', type: 'line', source: 'idu', paint: { 'line-color': '#7C3AED', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.2, 15, 2.2], 'line-opacity': 0.75 } });
     map.addLayer({ id: 'idu-fill', type: 'fill', source: 'idu', minzoom: 15, paint: { 'fill-color': '#7C3AED', 'fill-opacity': 0.35 } });
     // Ciclovía (Sundays and holidays): under the routes, shown when planning for it or from the menu / layers
-    map.addSource('cv', { type: 'geojson', data: CV.data || { type: 'FeatureCollection', features: [] }, attribution: 'Ciclovía: IDRD' });
+    map.addSource('cv', { type: 'geojson', data: CV.data || { type: 'FeatureCollection', features: [] }, attribution: 'Ciclovía: © OpenStreetMap, IDRD' });
     const cvVis = S.layers.cv ? 'visible' : 'none';
     map.addLayer({ id: 'cv-casing', type: 'line', source: 'cv', layout: { visibility: cvVis, 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 4, 16, 11], 'line-opacity': 0.9 } });
     map.addLayer({ id: 'cv-line', type: 'line', source: 'cv', layout: { visibility: cvVis, 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': TYPES.cv.color, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 16, 7], 'line-opacity': 0.85 } });
