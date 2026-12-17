@@ -1,4 +1,4 @@
-// Bogotá Bici v0.6: a static app, no build step and no API keys.
+// Bogotá Bici v0.7: a static app, no build step and no API keys.
 // Free services called straight from the browser:
 //   BRouter (routing, OSM way tags, turn hints), Nominatim / Photon (place search and street names),
 //   IDU map server via IDECA (official ciclorruta network), Overpass (bike shops, pumps),
@@ -28,14 +28,18 @@ const TYPES = {
   sh: { get label() { return L('Compartida con peatones'); }, get short() { return L('Con peatones'); }, color: '#3B82C4' },
   pa: { get label() { return L('Carril pintado'); }, get short() { return L('Pintado'); }, color: '#E8A33D' },
   ca: { get label() { return L('Con carros'); }, get short() { return L('Con carros'); }, color: '#C2410C' },
+  // only when planning for the Sunday/holiday Ciclovía: streets closed to cars 7 a.m. to 2 p.m.
+  cv: { get label() { return L('Ciclovía (domingos y festivos)'); }, get short() { return L('Ciclovía'); }, color: '#65A30D' },
 };
-const ORDER = ['ex', 'sh', 'pa', 'ca'];
+const ORDER = ['cv', 'ex', 'sh', 'pa', 'ca'];
 const MODES = {
   infra: { get label() { return L('Más ciclorruta'); }, profile: 'safety' },
   balanced: { get label() { return L('Equilibrada'); }, profile: 'trekking' },
   fast: { get label() { return L('Más rápida'); }, profile: 'fastbike' },
+  cv: { get label() { return L('Por la Ciclovía'); }, profile: 'safety' },
 };
-const MODE_KEYS = Object.keys(MODES);
+const MODE_KEYS = ['infra', 'balanced', 'fast']; // the three BRouter routes; 'cv' is added when planning for the Ciclovía
+const modeKeys = () => (S.cvPlan ? ['cv', ...MODE_KEYS] : MODE_KEYS);
 const PACE = { calm: { get label() { return L('Tranquilo'); }, f: 1.2 }, normal: { get label() { return L('Normal'); }, f: 1 }, quick: { get label() { return L('Rápido'); }, f: 0.85 } };
 
 const ICONS = {
@@ -64,6 +68,8 @@ const ICONS = {
   missing: '<svg viewBox="0 0 24 24"><path d="M3 12h6M15 12h6"/><path d="M10 9l4 6M14 9l-4 6"/></svg>',
   theft: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   other: '<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></svg>',
+  bike: '<svg viewBox="0 0 24 24"><circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5L9 9h6l3.5 7.5M9 9l3 7.5h-6.5M15 9l-1-3h-2.5"/></svg>',
+  sun: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
 };
 const REPORT_TYPES = {
   pothole: { get label() { return L('Hueco'); }, icon: ICONS.pothole },
@@ -82,7 +88,8 @@ const S = {
   mode: MODES[QS.get('m')] ? QS.get('m') : 'infra',
   view: null,                // see VIEWS
   snap: 'peek',              // bottom sheet: 'peek' | 'half' | 'full'
-  layers: { idu: true, reports: true },
+  layers: { idu: true, reports: true, cv: false },
+  cvPlan: false,             // plan routes for the Sunday/holiday Ciclovía (on by itself on those days, until 2 p.m.)
   prefs: { pace: 'normal', voice: true, stats: true, ...LS.get('bb_prefs', {}) },
   saved: LS.get('bb_saved', []),
   reports: loadReports(),
@@ -235,11 +242,7 @@ function parseRoute(gj) {
     from = j;
   }
   const length = +f.properties['track-length'];
-  const totals = { ex: 0, sh: 0, pa: 0, ca: 0 };
-  for (const s of segs) totals[s.t] += s.d;
-  const sum = Object.values(totals).reduce((a, b) => a + b, 0) || 1;
-  const pct = {};
-  for (const k of ORDER) pct[k] = Math.round((totals[k] / sum) * 100);
+  const { totals, pct } = shares(segs);
   // turn instructions from BRouter voice hints: [coordIndex, command, roundaboutExit, distance, angle]
   const man = [];
   for (const v of f.properties.voicehints || []) {
@@ -257,6 +260,14 @@ function parseRoute(gj) {
     noCars: 100 - pct.ca,
   };
 }
+function shares(segs) {
+  const totals = { cv: 0, ex: 0, sh: 0, pa: 0, ca: 0 };
+  for (const s of segs) totals[s.t] += s.d;
+  const sum = Object.values(totals).reduce((a, b) => a + b, 0) || 1;
+  const pct = {};
+  for (const k of ORDER) pct[k] = Math.round((totals[k] / sum) * 100);
+  return { totals, pct };
+}
 const rTime = (r) => r.time * pace();
 // Among all routes found, "fast" = least time and "infra" = most car-free share (ties keep the profile's own route).
 function pickBest(got) {
@@ -270,12 +281,14 @@ function pickBest(got) {
 
 async function computeRoutes() {
   if (!S.A || !S.B) return;
-  S.routes = { infra: null, balanced: null, fast: null };
-  S.alt = { infra: 0, balanced: 0, fast: 0 };
+  S.routes = { infra: null, balanced: null, fast: null, cv: null };
+  S.alt = { infra: 0, balanced: 0, fast: 0, cv: 0 };
   S.sel = null;
   S.fromCache = false;
+  const seq = (computeRoutes.seq = (computeRoutes.seq || 0) + 1), wanted = S.mode;
   drawRoutes();
   show('loading');
+  if (S.cvPlan) await loadCiclovia().catch(() => null);
   // BRouter's profiles minimise their own "cost", not travel time, so "fastbike" is not always the quickest
   // (e.g. it can take a longer road that it rates better). Ask for one extra fastbike alternative and then
   // show as "Más rápida" the quickest of every route we got, and as "Más ciclorruta" the one with most
@@ -284,6 +297,7 @@ async function computeRoutes() {
   const res = await Promise.allSettled(jobs.map(([, profile, alt]) => brouter(profile, wp(), alt)));
   const got = [];
   res.forEach((r, i) => { if (r.status === 'fulfilled') { r.value.src = { mode: jobs[i][0], alt: jobs[i][2] }; got.push(r.value); } });
+  got.forEach(withCv);
   for (const k of MODE_KEYS) S.routes[k] = got.find((r) => r.src.mode === k && r.src.alt === 0) || null;
   pickBest(got);
   if (!MODE_KEYS.some((k) => S.routes[k])) {
@@ -294,20 +308,39 @@ async function computeRoutes() {
     show('error');
     return;
   }
-  if (!cur()) S.mode = MODE_KEYS.find((k) => S.routes[k]);
+  if (!cur()) S.mode = modeKeys().find((k) => S.routes[k]);
   show('route');
   drawRoutes(true);
   if (S.fromCache) toast(L('Sin conexión: mostrando la ruta guardada en este teléfono.'), 4500);
   const r0 = S.routes.infra || cur();
-  track('route_search', { km: +(r0.length / 1000).toFixed(1), via: S.via ? (S.via.street ? 'street' : 'point') : null, routes: MODE_KEYS.filter((k) => S.routes[k]).length, cached: S.fromCache });
+  track('route_search', { km: +(r0.length / 1000).toFixed(1), via: S.via ? (S.via.street ? 'street' : 'point') : null, routes: MODE_KEYS.filter((k) => S.routes[k]).length, cached: S.fromCache, cv: S.cvPlan || undefined });
   checkIdu(); // in the background: stretches "with cars" where the city's map has a ciclorruta
+  // planning for the Ciclovía: a fourth route that rides as much of it as makes sense (not with "pass through").
+  // Asked after the others (BRouter dislikes many requests at once); its card says "buscando…" meanwhile.
+  if (S.cvPlan && !S.via) {
+    S.routes.cv = undefined;
+    if (S.view === 'route') rerender();
+    const A = [S.A.lng, S.A.lat], B = [S.B.lng, S.B.lat];
+    let r = null;
+    for (let tries = 0; tries < 2 && !r; tries++) {
+      try { r = await cvRoute(A, B); break; } catch (e) { console.warn('ciclovía', e); if (tries === 0) await new Promise((ok) => setTimeout(ok, 1500)); }
+    }
+    if (seq !== computeRoutes.seq) return;
+    if (r) r.src = { mode: 'cv', alt: 0 };
+    S.routes.cv = r;
+    if (r && wanted === 'cv') S.mode = 'cv';
+    if (S.mode === 'cv' && !r) S.mode = 'infra';
+    track('cv_route', { found: !!r, cv_km: r ? +(r.totals.cv / 1000).toFixed(1) : 0 });
+    if (S.view === 'route') { rerender(); drawRoutes(S.mode === 'cv'); }
+  }
 }
 async function nextAlternative() {
   const k = S.mode;
+  if (k === 'cv') { toast(L('Para la Ciclovía hay una sola opción. Prueba “Pasar por” en otra ruta.')); return; }
   const idx = (S.alt[k] + 1) % 4;
   toast(L('Buscando otra alternativa…'), 2000);
   try {
-    const r = await brouter(MODES[k].profile, wp(), idx);
+    const r = withCv(await brouter(MODES[k].profile, wp(), idx));
     const same = S.routes[k] && Math.abs(r.length - S.routes[k].length) < 30;
     S.alt[k] = idx; S.routes[k] = r; S.sel = null;
     show('route'); drawRoutes(true);
@@ -322,12 +355,13 @@ function routeFC(r) {
 function drawRoutes(fit) {
   if (!map?.getSource('route')) return;
   const main = cur();
-  const alts = MODE_KEYS.filter((k) => k !== S.mode && S.routes[k] && (!main || Math.abs(S.routes[k].length - main.length) > 30));
+  const alts = modeKeys().filter((k) => k !== S.mode && S.routes[k] && (!main || Math.abs(S.routes[k].length - main.length) > 30));
   map.getSource('route-alt').setData({
     type: 'FeatureCollection',
     features: alts.map((k) => ({ type: 'Feature', properties: { mode: k }, geometry: { type: 'LineString', coordinates: S.routes[k].coords } })),
   });
   map.getSource('route').setData(routeFC(main));
+  if (map.getLayer('cv-line')) map.setPaintProperty('cv-line', 'line-opacity', main ? 0.4 : 0.85); // the route stands out over the network
   highlight(null);
   if (fit && main) fitTo(main.coords);
 }
@@ -452,7 +486,7 @@ function clearAll() {
   for (const w of ['A', 'B']) { if (markers[w]) markers[w].remove(); markers[w] = null; S[w] = null; }
   clearVia(false);
   $('from').value = ''; $('to').value = '';
-  S.routes = { infra: null, balanced: null, fast: null };
+  S.routes = { infra: null, balanced: null, fast: null, cv: null };
   S.fit = null;
   document.body.classList.remove('has-route');
   drawRoutes(); show(S.saved.length ? 'home' : null);
@@ -523,6 +557,7 @@ async function streetAt([lng, lat]) {
 async function tramoName(s) {
   const k = key(s);
   if (S.names.has(k)) return S.names.get(k);
+  if (s.cvName) return tramoLabel(s);
   const n = s.d > 1500 ? 3 : 1;
   const found = [];
   for (let q = 1; q <= n; q++) { const nm = await streetAt(pointAlong(s.coords, q / (n + 1))); if (nm) found.push(nm); }
@@ -865,8 +900,9 @@ function pickPlace(which, p) {
 }
 
 // ---------------------------------------------------------------- bottom sheet views
-const DEFAULT_SNAP = { services: 'half', route: 'peek', steps: 'half', report: 'half', layers: 'half', home: 'peek', place: 'half', reportView: 'half', loading: 'peek', error: 'half', arrived: 'half' };
+const DEFAULT_SNAP = { ciclovia: 'half', services: 'half', route: 'peek', steps: 'half', report: 'half', layers: 'half', home: 'peek', place: 'half', reportView: 'half', loading: 'peek', error: 'half', arrived: 'half' };
 function show(view, snap) {
+  if (S.view === 'ciclovia' && view !== 'ciclovia') highlight(null);
   S.view = view;
   if (!['services', 'place'].includes(view) && markers.services?.length) { markers.services.forEach((m) => m.remove()); markers.services = []; }
   const sheet = $('sheet'), body = $('sheetBody');
@@ -892,6 +928,9 @@ const ORD = ['', 'primera', 'segunda', 'tercera', 'cuarta', 'quinta', 'sexta'];
 const kmAt = (m) => dec(m / 1000);
 function manText(m) {
   if (m.arrive) return L('Llegas a tu destino');
+  if (m.cv === 'in') return L('Entra a la Ciclovía ({n})', { n: m.name });
+  if (m.cv === 'switch') return L('Sigue por la Ciclovía ({n})', { n: m.name });
+  if (m.cv === 'out') return L('Sal de la Ciclovía');
   if (m.exit > 0) return L('En la glorieta, toma la {n} salida', { n: (LANG === 'en' ? ORD_EN : ORD)[m.exit] || m.exit + (LANG === 'en' ? 'th' : '.ª') });
   if (m.cmd === 8) return L('Mantente a la izquierda');
   if (m.cmd === 9) return L('Mantente a la derecha');
@@ -915,8 +954,8 @@ function tramos(r) {
   const out = [];
   for (const s of r.segs) {
     const last = out[out.length - 1];
-    if (last && (s.d < 60 || last.t === s.t)) { last.d += s.d; last.i1 = s.i1; last.coords = last.coords.concat(s.coords.slice(1)); }
-    else out.push({ t: s.t, d: s.d, i0: s.i0, i1: s.i1, coords: s.coords.slice() });
+    if (last && (s.d < 60 || last.t === s.t) && !(s.cvName && last.cvName && s.cvName !== last.cvName && s.d >= 60)) { last.d += s.d; last.i1 = s.i1; last.coords = last.coords.concat(s.coords.slice(1)); }
+    else out.push({ t: s.t, d: s.d, i0: s.i0, i1: s.i1, coords: s.coords.slice(), cvName: s.cvName });
   }
   return out;
 }
@@ -924,7 +963,7 @@ if (!tramos.cache) tramos.cache = new WeakMap();
 const tramosOf = (r) => { if (!tramos.cache.has(r)) tramos.cache.set(r, tramos(r)); return tramos.cache.get(r); };
 const key = (s) => s.coords[Math.floor(s.coords.length / 2)].map((x) => x.toFixed(4)).join(',') + ':' + Math.round(s.d);
 // stretch name for display: the street, a fallback when OSM has none, or a placeholder while loading
-const tramoLabel = (s) => (S.names.has(key(s)) ? S.names.get(key(s)) || L('{t} sin nombre', { t: TYPES[s.t].label }) : L('Buscando nombre…'));
+const tramoLabel = (s) => (s.cvName ? L('Ciclovía: {n}', { n: s.cvName }) : S.names.has(key(s)) ? S.names.get(key(s)) || L('{t} sin nombre', { t: TYPES[s.t].label }) : L('Buscando nombre…'));
 const placeKind = (p) => (SVC[p.k] ? SVC[p.k].one : p.kind);
 
 const VIEWS = {
@@ -939,9 +978,9 @@ const VIEWS = {
     const r = cur();
     const fast = S.routes.fast, infra = S.routes.infra;
     const eta = new Date(Date.now() + rTime(r) * 1000);
-    const chips = MODE_KEYS.map((k) => {
+    const chips = modeKeys().map((k) => {
       const x = S.routes[k];
-      return `<button data-act="mode" data-mode="${k}" aria-pressed="${S.mode === k}" ${x ? '' : 'disabled'}><span>${MODES[k].label}</span><b>${x ? fmtMin(rTime(x)) : '—'}</b><small>${x ? L('{n} % sin carros', { n: x.noCars }) : L('sin ruta')}</small></button>`;
+      return `<button data-act="mode" data-mode="${k}" aria-pressed="${S.mode === k}" ${x ? '' : 'disabled'}><span>${MODES[k].label}</span><b>${x ? fmtMin(rTime(x)) : '—'}</b><small>${x ? L('{n} % sin carros', { n: x.noCars }) : k === 'cv' ? L(x === undefined ? 'buscando…' : S.via ? 'no con “Pasar por”' : 'lejos') : L('sin ruta')}</small></button>`;
     }).join('');
     let blurb = '';
     if (S.mode !== 'fast' && fast) { const d = Math.round((rTime(r) - rTime(fast)) / 60); blurb = d > 0 ? L('{d} min más que la más rápida', { d }) : L('Igual de rápida que la más rápida'); }
@@ -950,7 +989,7 @@ const VIEWS = {
     const worst = ts.map((s, i) => ({ s, i })).filter((x) => x.s.t === 'ca').sort((a, b) => b.s.d - a.s.d)[0];
     const near = reportsNear(r);
     return `<div class="stack">
-      <div class="chips">${chips}</div>
+      <div class="chips${S.cvPlan ? ' four' : ''}">${chips}</div>
       <div class="stats">
         <div class="statsmain"><span class="big">${fmtMin(rTime(r))}</span><span class="sub">${fmtKm(r.length)}${r.ascend ? ` · ↑ ${r.ascend} m` : ''} · ${L('llegas {t}', { t: clock(eta) })}</span></div>
         ${badge(r)}
@@ -961,8 +1000,9 @@ const VIEWS = {
         <button class="btn" data-act="steps">${ICONS.list} ${L('Tramos')}</button>
       </div>
       ${S.via ? `<div class="vialine">${ICONS.via}<span>${L('Pasando por')} <b>${esc(S.via.label)}</b></span><button class="mini" data-act="clearVia" aria-label="${L('Quitar punto de paso')}">${ICONS.close}</button></div>` : ''}
+      ${r.totals.cv > 0 ? cvRouteNote(r) : ''}
       ${blurb ? `<span class="sub">${blurb}${S.alt[S.mode] ? ` · ${L('alternativa {n}', { n: S.alt[S.mode] + 1 })}` : ''}</span>` : ''}
-      <div class="legend">${ORDER.map((k) => `<div><span class="sw ${k}"></span><span>${TYPES[k].short}</span><b>${r.pct[k]} %</b></div>`).join('')}</div>
+      <div class="legend">${ORDER.filter((k) => k !== 'cv' || r.totals.cv > 0).map((k) => `<div><span class="sw ${k}"></span><span>${TYPES[k].short}</span><b>${r.pct[k]} %</b></div>`).join('')}</div>
       ${worst && worst.s.d >= 400 ? `<button class="alert" data-act="selTramo" data-i="${worst.i}">${ICONS.warn}<span style="flex:1"><strong>${L('Tramo con carros más largo: {d}', { d: fmtM(worst.s.d) })}</strong><span>${L('En el km {km}. Toca para verlo en el mapa.', { km: kmAt(r.cum[worst.s.i0]) })}</span></span></button>` : ''}
       ${(() => { const m = ts.map((s, i) => ({ s, i })).filter((x) => x.s.idu); return m.length ? `<button class="alert idu" data-act="selTramo" data-i="${m[0].i}">${ICONS.flag}<span style="flex:1"><strong>${L(m.length === 1 ? 'Un tramo “con carros” tiene ciclorruta según la ciudad' : '{n} tramos “con carros” tienen ciclorruta según la ciudad', { n: m.length })}</strong><span>${L('Toca para verlo y decirnos cuál es correcto.')}</span></span></button>` : ''; })()}
       ${near.length
@@ -990,7 +1030,7 @@ const VIEWS = {
         return `<div class="selcard"><div class="rail ${s.t}"></div><div class="body"><div class="top"><span class="nm" data-k="${esc(key(s))}">${esc(tramoLabel(s))}</span><span>${fmtM(s.d)}</span></div><span class="small">${L('Tramo {i} de {n}', { i: S.sel + 1, n: ts.length })} · km ${kmAt(r.cum[s.i0])} · ${TYPES[s.t].label}</span></div>
           <div class="stepper"><button class="mini" data-act="selTramo" data-i="${S.sel - 1}" ${S.sel === 0 ? 'disabled' : ''} aria-label="${L('Tramo anterior')}">${ICONS.back}</button><button class="mini" data-act="selTramo" data-i="${S.sel + 1}" ${S.sel === ts.length - 1 ? 'disabled' : ''} aria-label="${L('Tramo siguiente')}" style="transform:scaleX(-1)">${ICONS.back}</button></div></div>
           ${s.idu ? `<div class="idunote">${ICONS.flag}<span>${L('La ciudad (IDU) tiene una ciclorruta aquí, pero OpenStreetMap dice “con carros”. ¿Cuál es correcto?')}</span></div>` : ''}
-          <button class="linkbtn" data-peek data-act="flag">${S.flagged?.has(key(s)) ? L('Gracias, ya nos avisaste de este tramo') : L('¿Este tramo está mal marcado? Avísanos')}</button>`;
+          ${s.t === 'cv' ? `<span class="small" data-peek>${esc(cvHoursText())}</span>` : `<button class="linkbtn" data-peek data-act="flag">${S.flagged?.has(key(s)) ? L('Gracias, ya nos avisaste de este tramo') : L('¿Este tramo está mal marcado? Avísanos')}</button>`}`;
       })() : '';
       const items = ts.map((s, i) => {
         const reps = near.filter((x) => distToLine([x.lng, x.lat], s.coords) < 35);
@@ -1048,7 +1088,7 @@ const VIEWS = {
   },
   flag: () => {
     const s = tramosOf(cur())[S.sel];
-    const opts = [...ORDER.map((k) => [k, TYPES[k].label]), ['none', L('No se puede pasar en bici')]];
+    const opts = [...ORDER.filter((k) => k !== 'cv').map((k) => [k, TYPES[k].label]), ['none', L('No se puede pasar en bici')]];
     return `<div class="stack">
       <div class="head" data-peek><button class="back" data-act="flagBack" aria-label="${L('Volver')}">${ICONS.back}</button><div style="min-width:0"><h2>${L('¿Cómo es este tramo en realidad?')}</h2><span class="sub">${esc(tramoLabel(s))} · ${fmtM(s.d)} · ${L('la app dice: {t}', { t: lc(TYPES[s.t].label) })}</span></div></div>
       <div class="cats">${opts.filter(([k]) => k !== s.t).map(([k, l]) => `<button data-act="flagType" data-k="${k}" aria-pressed="${S.flagType === k}">${k === 'none' ? ICONS.close : `<span class="sw ${k}" style="width:22px;height:6px;border-radius:3px"></span>`}${l}</button>`).join('')}</div>
@@ -1066,6 +1106,7 @@ const VIEWS = {
       <div>
         <label class="toggle"><input type="checkbox" data-pref="voice" ${S.prefs.voice ? 'checked' : ''}><span>${L('Voz durante la navegación')}<small>${L('Anuncia giros y tramos con carros.')}</small></span></label>
         <label class="toggle"><input type="checkbox" data-layer="idu" ${S.layers.idu ? 'checked' : ''}><span class="sw" style="background:var(--idu)"></span><span>${L('Red oficial de ciclorrutas (IDU)')}<small>${L('Datos IDU / IDECA, CC BY 4.0. Acércate para verla.')}</small></span></label>
+        <label class="toggle"><input type="checkbox" data-layer="cv" ${S.layers.cv ? 'checked' : ''}><span class="sw cv"></span><span>${L('Ciclovía (domingos y festivos)')}<small>${L('Mapa oficial del IDRD.')}</small></span></label>
         <label class="toggle"><input type="checkbox" data-layer="reports" ${S.layers.reports ? 'checked' : ''}><span class="sw" style="background:var(--warn)"></span><span>${L('Reportes')}</span></label>
         <label class="toggle"><input type="checkbox" data-pref="stats" ${S.prefs.stats !== false ? 'checked' : ''}><span>${L('Compartir estadísticas anónimas de uso')}<small>${L('Nos ayuda a mejorar la app y, más adelante, a mostrar las rutas más usadas. No guarda tu nombre ni el inicio y el final de tus recorridos.')}</small></span></label>
       </div>
@@ -1101,6 +1142,26 @@ const VIEWS = {
         ${p.phone ? `<a class="btn" style="flex:none;width:110px;text-decoration:none;color:inherit" href="tel:${esc(p.phone.replace(/\s/g, ''))}">${L('Llamar')}</a>` : ''}
       </div>
       <span class="small">${L('Datos de OpenStreetMap.')} ${L('¿Falta un taller?')} <a href="https://www.openstreetmap.org/edit#map=18/${p.lat}/${p.lng}" target="_blank" rel="noopener">${L('Agrégalo')}</a>.</span>
+    </div>`;
+  },
+  ciclovia: () => {
+    const st = cvStatus();
+    const fs = CV.data?.features || [];
+    const km = (f) => f.geometry.coordinates.reduce((a, p) => a + lineLength(p), 0);
+    const total = fs.reduce((a, f) => a + km(f), 0);
+    const sel = CV.sel != null ? fs[CV.sel] : null;
+    const items = fs.map((f, i) => `<li><button class="steprow${CV.sel === i ? ' on' : ''}" data-act="cvSel" data-i="${i}"><div class="rail cv"></div><div class="body">
+        <div class="top"><span>${esc(f.properties.name)}</span><span>${fmtKm(km(f))}</span></div>
+        <span class="small">${esc(f.properties.where)}</span></div></button></li>`).join('');
+    return `<div class="stack">
+      <div class="head"><button class="back" data-act="close" aria-label="${L('Cerrar')}">${ICONS.close}</button><div style="min-width:0"><h2>${L('Ciclovía dominical')}</h2><span class="sub">${L('Domingos y festivos, 7:00 a. m. a 2:00 p. m.')}</span></div></div>
+      <div class="cvstatus${st.open ? ' open' : ''}">${ICONS.sun}<span><strong>${esc(cvHoursText())}</strong>${st.holiday || st.nextHoliday ? `<small>${esc(L('Festivo: {n}', { n: L(st.holiday || st.nextHoliday) }))}</small>` : ''}</span></div>
+      ${sel ? `<div class="selcard"><div class="rail cv"></div><div class="body"><div class="top"><span>${esc(sel.properties.name)}</span><span>${fmtKm(km(sel))}</span></div><span class="small">${esc(sel.properties.where)} · ${esc(L('Horario: {h}', { h: sel.properties.hours.toLowerCase() }))}</span></div></div>
+        <div class="row" data-peek><button class="btn" data-act="cvAll">${L('Ver toda la red')}</button><button class="btn primary" data-act="cvGo" data-i="${CV.sel}">${L('Cómo llegar en bici')}</button></div>` : ''}
+      <label class="toggle" ${sel ? '' : 'data-peek'}><input type="checkbox" data-cvplan ${S.cvPlan ? 'checked' : ''}><span class="sw cv"></span><span>${L('Planear mis rutas con la Ciclovía')}<small>${L('Agrega la ruta “Por la Ciclovía” y cuenta sus tramos como sin carros.')}</small></span></label>
+      ${sel ? '' : `<div class="row"><button class="btn primary" data-act="cvPlan">${ICONS.bike} ${L('Planear un recorrido')}</button><button class="btn" data-act="cvGo">${L('Ir a la más cercana')}</button></div>`}
+      ${CV.data ? `<strong style="font-size:14px">${L('{n} corredores · {km}', { n: fs.length, km: fmtKm(total) })}</strong><ol class="steps">${items}</ol>` : `<div class="row" style="align-items:center;gap:12px"><div class="spin"></div><span>${L('Cargando la Ciclovía…')}</span></div>`}
+      <span class="small">${L('Mapa oficial del IDRD (datos abiertos, actualizado en 2019): pueden faltar tramos nuevos, como los de Suba y la Av. Boyacá a la calle 183. El horario cambia a veces por eventos; confírmalo en')} <a href="https://www.idrd.gov.co" target="_blank" rel="noopener">idrd.gov.co</a>.</span>
     </div>`;
   },
   arrived: () => `<div class="stack">
@@ -1188,7 +1249,7 @@ function sendFlag() {
 const isSaved = () => S.A && S.B && S.saved.some((s) => dist([s.A.lng, s.A.lat], [S.A.lng, S.A.lat]) < 30 && dist([s.B.lng, s.B.lat], [S.B.lng, S.B.lat]) < 30 && (s.via?.label || '') === (S.via?.label || ''));
 function saveRoute() {
   if (isSaved()) { toast(L('Esta ruta ya está en Mis rutas.')); return; }
-  S.saved.unshift({ A: S.A, B: S.B, via: S.via && { ...S.via, pts: S.via.pts.map((q) => [...q]) }, mode: S.mode });
+  S.saved.unshift({ A: S.A, B: S.B, via: S.via && { ...S.via, pts: S.via.pts.map((q) => [...q]) }, mode: S.mode, cv: S.cvPlan || undefined });
   S.saved = S.saved.slice(0, 12);
   LS.set('bb_saved', S.saved);
   toast(L('Ruta guardada. La verás en Mis rutas al abrir la app.'));
@@ -1200,6 +1261,7 @@ function shareUrl() {
   u.searchParams.set('b', `${S.B.lat.toFixed(6)},${S.B.lng.toFixed(6)}`);
   u.searchParams.set('an', S.A.label); u.searchParams.set('bn', S.B.label);
   u.searchParams.set('m', S.mode);
+  if (S.cvPlan) u.searchParams.set('cv', '1');
   if (S.via) { u.searchParams.set('v', S.via.pts.map((p) => `${p[1].toFixed(5)},${p[0].toFixed(5)}`).join(';')); u.searchParams.set('vn', S.via.label); if (S.via.street) u.searchParams.set('vs', '1'); }
   return u.toString();
 }
@@ -1231,7 +1293,7 @@ function wireSheet() {
     else if (act === 'clearVia') clearVia();
     else if (act === 'save') { if (!isSaved()) track('save_route'); saveRoute(); }
     else if (act === 'share') { track('share_route'); share(); }
-    else if (act === 'openSaved') { const s = S.saved[+b.dataset.i]; S.mode = s.mode || 'infra'; openRoute(s.A, s.B, s.via); }
+    else if (act === 'openSaved') { const s = S.saved[+b.dataset.i]; S.mode = s.mode || 'infra'; if (s.cv && !S.cvPlan) { S.cvPlan = true; cvShowLayer(true); } openRoute(s.A, s.B, s.via); }
     else if (act === 'delSaved') { S.saved.splice(+b.dataset.i, 1); LS.set('bb_saved', S.saved); show(S.saved.length ? 'home' : null); }
     else if (act === 'close') show(cur() ? 'route' : S.saved.length && !S.A ? 'home' : null);
     else if (act === 'lang') { setLang(b.dataset.k); track('lang', { lang: b.dataset.k }); }
@@ -1253,6 +1315,10 @@ function wireSheet() {
     else if (act === 'svcWhere') { SV.where = b.dataset.w; loadServices(); }
     else if (act === 'svcRetry') loadServices();
     else if (act === 'openServices') openServices();
+    else if (act === 'cvSel') cvSelect(+b.dataset.i);
+    else if (act === 'cvAll') { CV.sel = null; highlight(null); rerender(); cvFitAll(); }
+    else if (act === 'cvGo') cvGoTo(b.dataset.i != null ? +b.dataset.i : null);
+    else if (act === 'cvPlan') cvPlanTrip();
     else if (act === 'viaPlace') { const p = S.current; markers.services.forEach((m) => m.remove()); markers.services = []; setVia({ name: p.name, lng: p.lng, lat: p.lat }); }
     else if (act === 'goPlace') {
       const p = S.current;
@@ -1270,7 +1336,9 @@ function wireSheet() {
       if (p === 'stats' && !e.target.checked) { EV.q = EV.q.filter((x) => x.n === 'stats_off'); LS.set('bb_events', EV.q); }
       return;
     }
+    if (e.target.dataset.cvplan != null) { cvSetPlan(e.target.checked); return; }
     if (!l) return;
+    if (l === 'cv') { cvShowLayer(e.target.checked); return; }
     S.layers[l] = e.target.checked;
     applyLayers();
   });
@@ -1542,6 +1610,7 @@ function startNav() {
   speak(L('Iniciando {m}. {min} minutos.', { m: MODES[S.mode].label.toLowerCase(), min: Math.round(rTime(r) / 60) }) + (r.man[0].arrive ? '' : ' ' + L('{t} en {n} metros.', { t: manText(r.man[0]), n: Math.round(r.man[0].at / 10) * 10 })));
   // start from the beginning of the route until the first GPS fix arrives
   map.easeTo({ center: r.coords[0], zoom: 17, pitch: 45, bearing: bearing(r.coords[0], r.coords[Math.min(3, r.coords.length - 1)]), padding: navPadding(), duration: 800 });
+  if (r.totals.cv > 0 && !cvStatus().open) toast(L('Ojo: la Ciclovía no está funcionando ahora; esos tramos tienen carros.'), 6000);
   if (SIM) startSim();
   else N.watch = navigator.geolocation.watchPosition(onPos, onPosErr, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
 }
@@ -1621,7 +1690,8 @@ async function reroute(pt) {
   speak(L('Recalculando'));
   try {
     const ahead = (N.viaAt || []).filter((v) => v.at > N.progress + 30).map((v) => v.p);
-    const r = await brouter(MODES[S.mode].profile, [pt, ...ahead, [S.B.lng, S.B.lat]]);
+    const r = (N.mode === 'cv' && !ahead.length ? await cvRoute(pt, [S.B.lng, S.B.lat]).catch(() => null) : null)
+      || withCv(await brouter(MODES[N.mode === 'cv' ? 'cv' : S.mode].profile, [pt, ...ahead, [S.B.lng, S.B.lat]]));
     if (!N.on) return;
     N.ridden.push(sliceByDist(N.route, 0, N.progress)); N.reroutes++;
     Object.assign(N, { route: r, idx: 0, progress: 0, said: {}, man: null });
@@ -2003,6 +2073,361 @@ function applyLayers() {
   loadIdu(); drawReports();
 }
 
+// ---------------------------------------------------------------- Ciclovía (Sundays and holidays, 7 a.m. to 2 p.m.)
+// The city closes ~130 km of main roads to cars on Sundays and public holidays. data/ciclovia.geojson is the
+// official IDRD map (snapshot made by scripts/fetch-ciclovia.mjs). With "plan with the Ciclovía" on:
+// - every route counts its stretches on the Ciclovía as car-free (type 'cv', only where OSM said cars or a painted lane);
+// - a fourth route, "Por la Ciclovía", rides along it: BRouter to the best entry point, the Ciclovía itself, BRouter
+//   from the exit. Entry and exit come from a shortest-path search where Ciclovía km "cost" less than km on streets.
+const CV = { data: null, loading: null, graph: null, grid: null, sel: null };
+const CV_SPEED = 4.5; // m/s (16 km/h): the Ciclovía is shared with runners, skaters and families
+const CV_NEAR = 30;   // a route point this close to the Ciclovía's line is on it (lines follow the road's centre)
+function loadCiclovia() {
+  if (CV.data) return Promise.resolve(CV.data);
+  if (!CV.loading) {
+    CV.loading = fetchT('data/ciclovia.geojson', {}, 20000).then((r) => r.json()).then((j) => {
+      CV.data = j;
+      map?.getSource('cv')?.setData(j);
+      return j;
+    }).catch((e) => { CV.loading = null; throw e; });
+  }
+  return CV.loading;
+}
+// Colombian public holidays (Ley Emiliani: most move to the next Monday). The Ciclovía also runs on these days.
+function easter(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return Date.UTC(y, month - 1, day);
+}
+const DAY = 864e5;
+const ymd = (t) => new Date(t).toISOString().slice(0, 10);
+function holidaysCO(y) {
+  const out = new Map();
+  const add = (t, n) => out.set(ymd(t), n);
+  const monday = (t) => { const w = new Date(t).getUTCDay(); return w === 1 ? t : t + (((8 - w) % 7) * DAY); };
+  [[1, 1, 'Año Nuevo'], [5, 1, 'Día del Trabajo'], [7, 20, 'Día de la Independencia'], [8, 7, 'Batalla de Boyacá'], [12, 8, 'Inmaculada Concepción'], [12, 25, 'Navidad']]
+    .forEach(([m, d, n]) => add(Date.UTC(y, m - 1, d), n));
+  [[1, 6, 'Reyes Magos'], [3, 19, 'San José'], [6, 29, 'San Pedro y San Pablo'], [8, 15, 'Asunción de la Virgen'], [10, 12, 'Día de la Raza'], [11, 1, 'Todos los Santos'], [11, 11, 'Independencia de Cartagena']]
+    .forEach(([m, d, n]) => add(monday(Date.UTC(y, m - 1, d)), n));
+  const e = easter(y);
+  add(e - 3 * DAY, 'Jueves Santo'); add(e - 2 * DAY, 'Viernes Santo');
+  add(e + 43 * DAY, 'Ascensión del Señor'); add(e + 64 * DAY, 'Corpus Christi'); add(e + 71 * DAY, 'Sagrado Corazón');
+  return out;
+}
+// Bogotá is UTC-5 all year (no daylight saving), so "local" dates are UTC dates shifted by 5 h
+function cvStatus(now = Date.now()) {
+  const loc = now - 5 * 3600e3;
+  const isDay = (t) => new Date(t).getUTCDay() === 0 || holidaysCO(new Date(t).getUTCFullYear()).has(ymd(t));
+  const holiday = (t) => holidaysCO(new Date(t).getUTCFullYear()).get(ymd(t)) || null;
+  const mins = new Date(loc).getUTCHours() * 60 + new Date(loc).getUTCMinutes();
+  const today = isDay(loc);
+  const st = { today: today && mins < 14 * 60, open: today && mins >= 7 * 60 && mins < 14 * 60, soon: today && mins < 7 * 60, holiday: today ? holiday(loc) : null, minsLeft: 14 * 60 - mins };
+  let t = loc + (st.today ? 0 : DAY);
+  while (!isDay(t)) t += DAY;
+  st.next = t; st.nextHoliday = holiday(t); st.nextIsToday = st.today;
+  return st;
+}
+function cvDateText(t) {
+  const d = new Date(t);
+  return d.toLocaleDateString(LANG === 'en' ? 'en-US' : 'es-CO', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+}
+function cvHoursText() {
+  const st = cvStatus();
+  if (st.open) return L('Hoy hay Ciclovía hasta las 2:00 p. m. (quedan {t}).', { t: fmtMin(st.minsLeft * 60) });
+  if (st.soon) return L('Hoy hay Ciclovía de 7:00 a. m. a 2:00 p. m.');
+  return L('Próxima Ciclovía: {d}, de 7:00 a. m. a 2:00 p. m.', { d: cvDateText(st.next) }) + (st.nextHoliday ? ` (${L('festivo')})` : '');
+}
+// a warning on routes that use the Ciclovía when it isn't running now
+function cvRouteNote(r) {
+  const st = cvStatus();
+  const km = fmtKm(r.totals.cv);
+  if (st.open) return `<div class="cvnote ok">${ICONS.bike}<span>${L('{km} por la Ciclovía, abierta ahora hasta las 2:00 p. m.', { km })}</span></div>`;
+  return `<div class="cvnote">${ICONS.warn}<span>${L('{km} por la Ciclovía. Solo está cerrada a los carros domingos y festivos de 7:00 a. m. a 2:00 p. m.; a otras horas esos tramos tienen carros.', { km })} ${esc(cvHoursText())}</span></div>`;
+}
+
+// graph of the Ciclovía: lines cut every ≤ 60 m, joined where lines meet
+function cvBuild() {
+  if (CV.graph || !CV.data) return CV.graph;
+  const nodes = [], fid = [], adj = [], end = [];
+  const link = (a, b, w) => { adj[a].push([b, w]); adj[b].push([a, w]); };
+  CV.data.features.forEach((f, fi) => {
+    for (const part of f.geometry.coordinates) {
+      let prev = -1;
+      for (let i = 0; i < part.length; i++) {
+        const pts = [part[i]];
+        if (i > 0) { const d = dist(part[i - 1], part[i]), n = Math.ceil(d / 60); pts.length = 0; for (let k = 1; k <= n; k++) pts.push([part[i - 1][0] + (part[i][0] - part[i - 1][0]) * k / n, part[i - 1][1] + (part[i][1] - part[i - 1][1]) * k / n]); }
+        for (const p of pts) {
+          const id = nodes.length; nodes.push(p); fid.push(fi); adj.push([]); end.push(false);
+          if (prev >= 0) link(prev, id, dist(nodes[prev], p));
+          prev = id;
+        }
+        if (i === 0 || i === part.length - 1) end[prev] = true;
+      }
+    }
+  });
+  const G = 0.002, cell = (p) => Math.floor(p[0] / G) + ',' + Math.floor(p[1] / G);
+  const grid = new Map();
+  nodes.forEach((p, i) => { const c = cell(p); if (!grid.has(c)) grid.set(c, []); grid.get(c).push(i); });
+  const around = (p) => { const x = Math.floor(p[0] / G), y = Math.floor(p[1] / G), out = []; for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) out.push(...(grid.get((x + dx) + ',' + (y + dy)) || [])); return out; };
+  // join lines that cross or touch (40 m), and loose line ends to anything close (130 m)
+  nodes.forEach((p, i) => {
+    for (const j of around(p)) {
+      if (j <= i || adj[i].some(([k]) => k === j)) continue;
+      const d = dist(p, nodes[j]);
+      if (d < 40 && (fid[i] !== fid[j] || d < 15) && Math.abs(i - j) > 2) link(i, j, d);
+      else if (d < 130 && (end[i] || end[j]) && Math.abs(i - j) > 3) link(i, j, d);
+    }
+  });
+  CV.graph = { nodes, fid, adj, around };
+  return CV.graph;
+}
+// distance from a point to the Ciclovía, and which stretch it is
+function cvNear(p) {
+  const g = cvBuild();
+  if (!g) return { d: Infinity };
+  let best = { d: Infinity };
+  for (const i of g.around(p)) for (const [j] of g.adj[i]) {
+    if (g.fid[j] !== g.fid[i]) continue;
+    const q = proj(p, g.nodes[i], g.nodes[j]);
+    if (q.d < best.d) best = { d: q.d, p: q.p, f: g.fid[i] };
+  }
+  return best;
+}
+// stretches that OSM marks "with cars" or "painted lane" but are on the Ciclovía become 'cv' (≥ 150 m in a row)
+function cvMark(r) {
+  r.rawSegs ||= r.segs;
+  r.segs = r.rawSegs;
+  if (S.cvPlan && cvBuild()) {
+    const near = r.coords.map((p) => cvNear(p));
+    const out = [];
+    for (const s of r.rawSegs) {
+      if (s.t !== 'ca' && s.t !== 'pa') { out.push(s); continue; }
+      let j0 = s.i0;
+      const flush = (j1, on) => {
+        if (j1 <= j0) return;
+        const d = r.cum[j1] - r.cum[j0];
+        const t = on && d >= 150 ? 'cv' : s.t;
+        const last = out[out.length - 1];
+        const piece = { t, d: s.d * (d / Math.max(1, r.cum[s.i1] - r.cum[s.i0])), i0: j0, i1: j1, coords: r.coords.slice(j0, j1 + 1) };
+        if (t === 'cv') piece.cvName = CV.data.features[near[Math.floor((j0 + j1) / 2)].f]?.properties.name;
+        if (last && last.t === t && last.i1 === j0 && t !== 'cv') { last.d += piece.d; last.i1 = j1; last.coords.push(...piece.coords.slice(1)); }
+        else out.push(piece);
+        j0 = j1;
+      };
+      let on = near[s.i0].d < CV_NEAR;
+      for (let k = s.i0 + 1; k <= s.i1; k++) {
+        const nowOn = near[k].d < CV_NEAR && near[k - 1].d < CV_NEAR;
+        if (nowOn !== on) { flush(k - 1, on); on = nowOn; }
+      }
+      flush(s.i1, on);
+    }
+    r.segs = out;
+  }
+  const { totals, pct } = shares(r.segs);
+  Object.assign(r, { totals, pct, noCars: 100 - pct.ca });
+  return r;
+}
+const withCv = (r) => (r.isCv ? r : cvMark(r));
+
+// best way to use the Ciclovía from a to b: Dijkstra where each node can be reached straight from a (cost ×1.7,
+// streets are slower and less pleasant) and riding the Ciclovía costs ×0.8; then leave it for b (×1.7 again)
+function cvPlanPath(a, b) {
+  const g = cvBuild();
+  if (!g) return null;
+  const n = g.nodes.length, ACC = 1.7, RIDE = 0.8;
+  const cost = new Float64Array(n), prev = new Int32Array(n).fill(-1), done = new Uint8Array(n);
+  for (let i = 0; i < n; i++) cost[i] = ACC * dist(a, g.nodes[i]);
+  let best = -1, bestCost = Infinity;
+  for (let it = 0; it < n; it++) {
+    let u = -1;
+    for (let i = 0; i < n; i++) if (!done[i] && (u < 0 || cost[i] < cost[u])) u = i;
+    if (u < 0 || cost[u] >= bestCost) break;
+    done[u] = 1;
+    const total = cost[u] + ACC * dist(g.nodes[u], b);
+    if (total < bestCost && prev[u] >= 0) { bestCost = total; best = u; }
+    for (const [v, w] of g.adj[u]) if (!done[v] && cost[u] + RIDE * w < cost[v]) { cost[v] = cost[u] + RIDE * w; prev[v] = u; }
+  }
+  if (best < 0) return null;
+  const path = [];
+  for (let u = best; u >= 0; u = prev[u]) path.push(u);
+  path.reverse();
+  const coords = path.map((i) => g.nodes[i]);
+  const cvLen = lineLength(coords);
+  if (cvLen < 800) return null; // not worth it: less than 800 m on the Ciclovía
+  // nor when it means a huge detour (then "lejos" shows on the card)
+  if (dist(a, coords[0]) + cvLen + dist(coords[coords.length - 1], b) > 1.8 * dist(a, b) + 1500) return null;
+  return { coords, fids: path.map((i) => g.fid[i]) };
+}
+async function cvRoute(a, b) {
+  await loadCiclovia();
+  const plan = cvPlanPath(a, b);
+  if (!plan) return null;
+  const entry = plan.coords[0], exit = plan.coords[plan.coords.length - 1];
+  const [l1, l3] = await Promise.all([
+    dist(a, entry) > 40 ? brouter(MODES.cv.profile, [a, entry]) : null,
+    dist(exit, b) > 40 ? brouter(MODES.cv.profile, [exit, b]) : null,
+  ]);
+  return cvJoin(l1 && cvMark(l1), plan, l3 && cvMark(l3));
+}
+// one route object (same shape as parseRoute's) from: street leg, Ciclovía, street leg
+function cvJoin(l1, plan, l3) {
+  const coords = [], segs = [], man = [], times = [];
+  let t0 = 0;
+  const lastT = () => (times.length ? times[times.length - 1] : 0);
+  const addLeg = (r) => {
+    const off = coords.length;
+    if (off) t0 = lastT() + dist(coords[off - 1], r.coords[0]) / 4.5;
+    const tt = r.times || r.cum.map((d) => (d / (r.length || 1)) * r.time);
+    r.coords.forEach((c, i) => { coords.push(c); times.push(t0 + tt[i]); });
+    for (const s of r.segs) segs.push({ ...s, i0: s.i0 + off, i1: s.i1 + off });
+    for (const m of r.man) if (!m.arrive) man.push({ ...m, i: m.i + off });
+    return off;
+  };
+  if (l1) addLeg(l1);
+  // the Ciclovía part
+  const off = coords.length;
+  t0 = off ? lastT() + dist(coords[off - 1], plan.coords[0]) / 4.5 : 0;
+  let d = 0;
+  plan.coords.forEach((c, i) => { if (i) d += dist(plan.coords[i - 1], c); coords.push(c); times.push(t0 + d / CV_SPEED); });
+  const names = CV.data.features.map((f) => f.properties.name);
+  // one stretch per Ciclovía corridor, a direction at each change of corridor and at sharp turns
+  let k0 = 0;
+  for (let k = 1; k <= plan.fids.length; k++) {
+    if (k < plan.fids.length && plan.fids[k] === plan.fids[k0]) continue;
+    const sc = plan.coords.slice(k0, Math.min(k + 1, plan.coords.length));
+    segs.push({ t: 'cv', d: lineLength(sc), i0: off + k0, i1: off + Math.min(k, plan.coords.length - 1), coords: sc, cvName: names[plan.fids[k0]] });
+    k0 = k;
+  }
+  const angleAt = (pts, i) => {
+    const back = pts[Math.max(0, i - 2)], here = pts[i], fwd = pts[Math.min(pts.length - 1, i + 2)];
+    if (back === here || fwd === here) return 0;
+    return ((bearing(here, fwd) - bearing(back, here) + 540) % 360) - 180;
+  };
+  const before = off ? coords[off - 1] : null;
+  man.push({ i: off, cv: 'in', name: names[plan.fids[0]], angle: before ? ((bearing(plan.coords[0], plan.coords[Math.min(2, plan.coords.length - 1)]) - bearing(before, plan.coords[0]) + 540) % 360) - 180 : 0 });
+  let lastAt = 0;
+  for (let k = 1; k < plan.coords.length - 1; k++) {
+    const a = angleAt(plan.coords, k);
+    const sw = plan.fids[k] !== plan.fids[k - 1];
+    if ((sw || Math.abs(a) >= 50) && lineLength(plan.coords.slice(lastAt, k + 1)) > 80) {
+      man.push(sw ? { i: off + k, cv: 'switch', name: names[plan.fids[k]], angle: a } : { i: off + k, cmd: 2, exit: 0, angle: a });
+      lastAt = k;
+    }
+  }
+  if (l3) {
+    const o3 = coords.length;
+    addLeg(l3);
+    man.push({ i: o3 - 1, cv: 'out', angle: ((bearing(l3.coords[0], l3.coords[Math.min(2, l3.coords.length - 1)]) - bearing(coords[o3 - 2], coords[o3 - 1]) + 540) % 360) - 180 });
+  }
+  man.sort((x, y) => x.i - y.i);
+  man.push({ i: coords.length - 1, arrive: true });
+  const cum = [0];
+  for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + dist(coords[i - 1], coords[i]));
+  for (const m of man) m.at = cum[m.i];
+  const { totals, pct } = shares(segs);
+  return {
+    id: ++routeSeq, isCv: true, coords, cum, segs, rawSegs: segs, totals, pct, man, times,
+    length: cum[cum.length - 1], time: times[times.length - 1], ascend: (l1?.ascend || 0) + (l3?.ascend || 0), noCars: 100 - pct.ca,
+  };
+}
+
+// map layer, the planner view and its actions
+function cvShowLayer(on) {
+  S.layers.cv = on;
+  if (on) loadCiclovia().catch(() => toast(L('No se pudo cargar el mapa de la Ciclovía.')));
+  for (const id of ['cv-casing', 'cv-line']) if (map?.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+}
+function cvSetPlan(on) {
+  if (S.cvPlan === on) return;
+  S.cvPlan = on;
+  track('cv_plan', { on });
+  if (on) cvShowLayer(true);
+  if (!on && S.mode === 'cv') S.mode = 'infra';
+  if (S.A && S.B && !N.on) computeRoutes();
+}
+async function openCiclovia() {
+  track('cv_open', { day: cvStatus().today });
+  cvShowLayer(true);
+  CV.sel = null;
+  show('ciclovia');
+  try { await loadCiclovia(); if (S.view === 'ciclovia') { rerender(); if (!cur()) cvFitAll(); } } catch { if (S.view === 'ciclovia') rerender(); }
+}
+const cvFlat = (f) => f.geometry.coordinates.flat();
+function cvFitAll() { if (CV.data) { S.fitMaxZoom = 13; fitTo(CV.data.features.flatMap(cvFlat), { maxZoom: 13 }); } }
+function cvSelect(i) {
+  const f = CV.data?.features[i];
+  if (!f) return;
+  CV.sel = i;
+  rerender();
+  if (S.snap === 'full') setSnap('half');
+  map.getSource('hl')?.setData({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: f.geometry }] });
+  S.fitMaxZoom = 15;
+  fitTo(cvFlat(f), { maxZoom: 15 });
+}
+// ride from where you are (or the origin you picked) to the closest point of the Ciclovía, or of one stretch
+async function cvGoTo(fi) {
+  await loadCiclovia();
+  let from = S.A ? [S.A.lng, S.A.lat] : null;
+  if (!from) {
+    if (!(await ensureLocation('origin'))) return;
+    toast(L('Buscando tu ubicación…'), 2500);
+    from = await myPosition();
+    if (!from) { toast(L('No pude saber dónde estás. Elige el origen arriba.')); return; }
+    S.A = { lng: from[0], lat: from[1], label: L('Mi ubicación') }; makeMarker('A', S.A); $('from').value = S.A.label;
+  }
+  const g = cvBuild();
+  let best = { d: Infinity };
+  g.nodes.forEach((p, i) => { if (fi == null || g.fid[i] === fi) { const d = dist(from, p); if (d < best.d) best = { d, p, f: g.fid[i] }; } });
+  if (!best.p) return;
+  if (best.d < 60) { toast(L('Ya estás en la Ciclovía.')); return; }
+  track('cv_goto', { km: +(best.d / 1000).toFixed(1), one: fi != null });
+  map.getSource('hl')?.setData({ type: 'FeatureCollection', features: [] });
+  setPoint('B', { lng: best.p[0], lat: best.p[1] }, L('Ciclovía: {n}', { n: CV.data.features[best.f].properties.name }));
+}
+function cvPlanTrip() {
+  cvSetPlan(true);
+  if (S.A && S.B) return;
+  show(null);
+  toast(L('Elige el origen y el destino: verás la opción “Por la Ciclovía”.'), 4500);
+  $(S.A ? 'to' : 'from').focus();
+}
+
+// ---------------------------------------------------------------- menu (☰)
+function setMenu(open) {
+  $('menu').hidden = !open; $('menuBack').hidden = !open;
+  $('menuBtn').setAttribute('aria-expanded', open);
+  if (open) {
+    const st = cvStatus();
+    $('cvMenuText').textContent = st.open ? L('¡Hoy hay Ciclovía! Hasta las 2:00 p. m.') : st.soon ? L('Hoy desde las 7:00 a. m.') : L('Próxima: {d}', { d: cvDateText(st.next) });
+    $('menu').querySelectorAll('[data-lang]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.lang === LANG));
+    $('savedBtn').hidden = !S.saved.length;
+    track('menu_open');
+  }
+}
+function cvChip() {
+  const st = cvStatus();
+  $('cvChip').hidden = !st.today;
+}
+function wireMenu() {
+  $('menuBtn').addEventListener('click', () => setMenu($('menu').hidden));
+  $('menuBack').addEventListener('click', () => setMenu(false));
+  $('menuClose').addEventListener('click', () => setMenu(false));
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('menu').hidden) setMenu(false); });
+  // any item closes the menu; each item's own action is wired in init()
+  $('menu').addEventListener('click', (e) => {
+    const lang = e.target.closest('[data-lang]');
+    if (lang) { setLang(lang.dataset.lang); track('lang', { lang: lang.dataset.lang }); setMenu(true); return; }
+    if (e.target.closest('.mitem')) setMenu(false);
+  });
+  $('cvBtn').addEventListener('click', openCiclovia);
+  $('cvChip').addEventListener('click', openCiclovia);
+  $('savedBtn').addEventListener('click', () => show('home'));
+  $('optsBtn').addEventListener('click', () => show('layers'));
+  cvChip();
+  setInterval(cvChip, 10 * 60e3);
+}
+
 // ---------------------------------------------------------------- install as an app (PWA)
 // Android/desktop Chrome: a real install prompt. iPhone: instructions (Safari has no prompt).
 let installEvt = null;
@@ -2045,6 +2470,11 @@ function setLang(l) {
 
 async function init() {
   applyStatic();
+  // on Sundays and holidays (until 2 p.m.) routes are planned with the Ciclovía by default; shared links can ask for it
+  S.cvPlan = QS.get('cv') === '1' || (QS.get('cv') !== '0' && cvStatus().today);
+  S.layers.cv = S.cvPlan;
+  if (S.cvPlan) loadCiclovia().catch(() => {});
+  wireMenu();
   map = new maplibregl.Map({ container: 'map', style: await pickStyle(), center: BOGOTA, zoom: 12, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false });
   map.touchZoomRotate.disableRotation();
   if (!matchMedia('(pointer: coarse)').matches) map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
@@ -2055,6 +2485,17 @@ async function init() {
     map.addSource('idu', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, attribution: 'Ciclorrutas: IDU / IDECA (CC BY 4.0)' });
     map.addLayer({ id: 'idu-line', type: 'line', source: 'idu', paint: { 'line-color': '#7C3AED', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.2, 15, 2.2], 'line-opacity': 0.75 } });
     map.addLayer({ id: 'idu-fill', type: 'fill', source: 'idu', minzoom: 15, paint: { 'fill-color': '#7C3AED', 'fill-opacity': 0.35 } });
+    // Ciclovía (Sundays and holidays): under the routes, shown when planning for it or from the menu / layers
+    map.addSource('cv', { type: 'geojson', data: CV.data || { type: 'FeatureCollection', features: [] }, attribution: 'Ciclovía: IDRD' });
+    const cvVis = S.layers.cv ? 'visible' : 'none';
+    map.addLayer({ id: 'cv-casing', type: 'line', source: 'cv', layout: { visibility: cvVis, 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 4, 16, 11], 'line-opacity': 0.9 } });
+    map.addLayer({ id: 'cv-line', type: 'line', source: 'cv', layout: { visibility: cvVis, 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': TYPES.cv.color, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 16, 7], 'line-opacity': 0.85 } });
+    map.on('click', 'cv-line', (e) => {
+      // in the Ciclovía view a tap selects the corridor; elsewhere taps keep picking origin and destination
+      if (S.view !== 'ciclovia' || N.on) return;
+      const id = e.features[0]?.properties?.id, i = CV.data?.features.findIndex((f) => f.properties.id === id);
+      if (i >= 0) { cvSelect(i); e.preventDefault(); }
+    });
     for (const id of ['route-alt', 'hl', 'route']) map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     map.addLayer({ id: 'route-alt', type: 'line', source: 'route-alt', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#8A948F', 'line-width': 5, 'line-opacity': 0.75 } });
     map.addLayer({ id: 'route-alt-hit', type: 'line', source: 'route-alt', paint: { 'line-color': '#000', 'line-width': 24, 'line-opacity': 0 } });
@@ -2136,7 +2577,7 @@ async function init() {
   setInterval(() => { if (document.visibilityState === 'visible') syncReports(); }, 3 * 60e3);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - (S.reportsSynced || 0) > 60e3) syncReports(); });
   addEventListener('online', () => syncReports());
-  $('svcBtn').addEventListener('click', () => (S.view === 'services' ? show(cur() ? 'route' : null) : openServices()));
+  $('svcBtn').addEventListener('click', () => openServices());
 }
 
 // sw.js: keeps the app, MapLibre and map tiles already seen, so it opens and shows the map without signal

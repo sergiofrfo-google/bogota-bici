@@ -40,7 +40,7 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
   await page.click('[data-mode="infra"]'); await page.click('[data-act="steps"]'); await page.waitForTimeout(6000);
   await page.screenshot({ path: 'shot-steps.png' });
   console.log(await page.$eval('#sheetBody', (e) => e.innerText.slice(0, 900)));
-  await page.click('[data-act="back"]'); await page.click('#reportFab'); await page.waitForTimeout(500);
+  await page.click('[data-act="back"]'); await page.click('#menuBtn'); await page.click('#reportFab'); await page.waitForTimeout(500);
   await page.click('[data-k="danger"]'); await page.fill('#note', 'Prueba'); await page.screenshot({ path: 'shot-report.png' });
   await page.click('[data-act="publish"]'); await page.waitForTimeout(800);
   await page.click('.pin.rep'); await page.waitForTimeout(800);

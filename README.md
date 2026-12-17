@@ -10,7 +10,8 @@ Planeador de rutas en bici para Bogotá, gratis y comunitario.
 - Reporta huecos, cierres, conexiones faltantes, cruces peligrosos y zonas de robo, y confirma si "sigue ahí" o "ya está arreglado".
 - **Pasar por**: escribe una calle (por ejemplo Avenida Boyacá) o mantén presionado el mapa para que la ruta pase por ahí; el punto se puede arrastrar.
 - **Talleres y aire**: talleres, montallantas, bombas de aire y estaciones de reparación cerca de ti o a lo largo de tu ruta, con botón para parar ahí.
-- Botón visible de **Reportar problema** en el mapa y durante la navegación.
+- **Menú ☰** con Ciclovía, Talleres y aire, Reportar problema, Mis rutas, Capas y opciones e idioma. Reportar también está en la navegación.
+- **Ciclovía dominical**: mapa oficial del IDRD (14 corredores, ~127 km), estado de hoy o fecha de la próxima (domingos y festivos de Colombia, 7 a. m. a 2 p. m.), lista de corredores y "Ir a la más cercana". Con **Planear mis rutas con la Ciclovía** (activo solo los domingos y festivos hasta las 2 p. m.) aparece la ruta **Por la Ciclovía** y los tramos sobre ella cuentan como sin carros; fuera de horario la app avisa que esos tramos tienen carros.
 - Español e inglés (según el idioma del teléfono, se cambia en Capas y opciones).
 - Capa: red oficial de ciclorrutas (IDU).
 - **Aviso silencioso de reportes al navegar**: una línea pequeña bajo las indicaciones ("Hueco en 180 m"), sin voz; al pasar pregunta "¿sigue ahí?" con Sí / Ya no y desaparece sola si no respondes.
@@ -46,6 +47,10 @@ Without signal, reports and votes wait on the phone and are sent on the next syn
 `flag_stretch` ("this stretch is labelled wrong") and `usage_stats` (totals only). Each phone sends only its random id;
 no names, no start or end points. Riders can turn stats off in Capas y opciones, and test runs (`?sim=1` or `?nostats=1`)
 never send them. Usage is shown on a private dashboard that queries the database through the Supabase connector.
+
+### Ciclovía
+
+`data/ciclovia.geojson` is a snapshot of the IDRD layer on the IDECA map server (`recreaciondeporte/recreacion/MapServer/1`), made with `node scripts/fetch-ciclovia.mjs`. IDRD last updated that layer in 2019, so stretches opened since then (Suba, Av. Boyacá to Calle 183, …) are missing. "Por la Ciclovía" = BRouter (safety) to the best entry point + the Ciclovía line itself (16 km/h) + BRouter from the exit; entry and exit come from a Dijkstra search where Ciclovía metres cost 0.8 and straight-line access metres 1.7. Holidays follow Ley Emiliani (`holidaysCO`). Test: `node dev/v07-test.cjs <maplibre-dist> <out>`.
 
 ### Offline and install
 
