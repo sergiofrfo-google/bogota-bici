@@ -69,7 +69,7 @@ const check = (ok, msg) => { console.log(ok ? 'PASS' : 'FAIL', msg); if (!ok) fa
   check((await pins(A)) === 0 && (await pins(B)) === 0, 'both phones start with no reports');
 
   await A.evaluate(() => map.jumpTo({ center: [-74.05, 4.70], zoom: 16 }));
-  await A.tap('#reportFab'); await A.waitForTimeout(400);
+  await A.tap('#menuBtn'); await A.tap('#reportFab'); await A.waitForTimeout(400);
   check(/Todos los ciclistas verán tu reporte/.test(await A.textContent('#sheet')), 'report form says every rider will see it');
   await A.fill('#note', 'Hueco grande frente al semáforo');
   await A.tap('[data-act="publish"]'); await A.waitForTimeout(800);
@@ -90,7 +90,7 @@ const check = (ok, msg) => { console.log(ok ? 'PASS' : 'FAIL', msg); if (!ok) fa
 
   offline = true;
   await A.evaluate(() => map.jumpTo({ center: [-74.08, 4.66], zoom: 16 }));
-  await A.tap('#reportFab'); await A.waitForTimeout(400);
+  await A.tap('#menuBtn'); await A.tap('#reportFab'); await A.waitForTimeout(400);
   await A.tap('[data-act="cat"][data-k="theft"]'); await A.tap('[data-act="publish"]'); await A.waitForTimeout(800);
   check(/Sin señal/.test(await A.textContent('#toast')) && db.reports.length === 1, 'with no signal the report waits on the phone');
   check((await pins(A)) === 2, 'phone A still shows its waiting report');
@@ -105,7 +105,7 @@ const check = (ok, msg) => { console.log(ok ? 'PASS' : 'FAIL', msg); if (!ok) fa
   // the server saves the report but the answer is lost: retrying must not make a second copy
   loseAnswer = true;
   await A.evaluate(() => map.jumpTo({ center: [-74.06, 4.68], zoom: 16 }));
-  await A.tap('#reportFab'); await A.waitForTimeout(400);
+  await A.tap('#menuBtn'); await A.tap('#reportFab'); await A.waitForTimeout(400);
   await A.tap('[data-act="cat"][data-k="closure"]'); await A.tap('[data-act="publish"]'); await A.waitForTimeout(800);
   loseAnswer = false;
   check(db.reports.length === 3, 'lost answer: report was saved once on the server');

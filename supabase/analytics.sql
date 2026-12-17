@@ -18,7 +18,7 @@ create table if not exists public.rides (
   id         uuid primary key default gen_random_uuid(),
   device     uuid not null,
   client_id  uuid unique,
-  mode       text not null check (mode in ('infra','balanced','fast')),
+  mode       text not null check (mode in ('infra','balanced','fast','cv')),
   km         numeric(6,2) not null check (km between 0 and 300),
   no_cars    int check (no_cars between 0 and 100),
   geom       jsonb not null,        -- [[lng,lat], ...] without 400 m around start and end, ~11 m precision
@@ -70,7 +70,8 @@ begin
   from jsonb_array_elements(p_events) e
   where e->>'n' in ('app_open','route_search','route_fail','mode_pick','tramos_open','tramo_select','nav_start','nav_end',
                     'reroute','report_add','report_vote','report_popup','flag_stretch','idu_mismatch','services_open',
-                    'place_open','via_add','save_route','share_route','install','lang','stats_off');
+                    'place_open','via_add','save_route','share_route','install','lang','stats_off',
+                    'loc_dialog','menu_open','cv_open','cv_plan','cv_route','cv_goto');
   get diagnostics n = row_count;
   return n;
 end $$;

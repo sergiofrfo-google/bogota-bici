@@ -136,7 +136,7 @@ const report = [], log = [];
   }
   // places for cyclists: along the route, filters, place card, stop there
   {
-    await page.tap('#svcBtn');
+    await page.tap('#menuBtn'); await page.tap('#svcBtn');
     await page.waitForFunction(() => S.view === 'services' && !SV.loading, null, { timeout: 30000 });
     await page.waitForTimeout(800);
     const names = await page.$$eval('.svcrow', (els) => els.map((e) => e.innerText.replace(/\n/g, ' ')));
@@ -223,7 +223,7 @@ const report = [], log = [];
     check('back to Spanish', /Iniciar/.test(await page.$eval('#sheetBody', (e) => e.innerText)));
   }
   // report flow: pin must be visible above the sheet
-  await page.tap('#reportFab'); await page.waitForTimeout(700);
+  await page.tap('#menuBtn'); await page.tap('#reportFab'); await page.waitForTimeout(700);
   const pin = await page.evaluate(() => ({ pin: $('placePin').getBoundingClientRect().top, sheet: $('sheet').getBoundingClientRect().top, search: $('search').getBoundingClientRect().bottom }));
   check('report pin visible between search and sheet', pin.pin > pin.search && pin.pin + 52 < pin.sheet, JSON.stringify(pin));
   await shot('09-report');

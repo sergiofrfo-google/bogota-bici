@@ -10,7 +10,8 @@ Planeador de rutas en bici para Bogotá, gratis y comunitario.
 - Reporta huecos, cierres, conexiones faltantes, cruces peligrosos y zonas de robo, y confirma si "sigue ahí" o "ya está arreglado".
 - **Pasar por**: escribe una calle (por ejemplo Avenida Boyacá) o mantén presionado el mapa para que la ruta pase por ahí; el punto se puede arrastrar.
 - **Talleres y aire**: talleres, montallantas, bombas de aire y estaciones de reparación cerca de ti o a lo largo de tu ruta, con botón para parar ahí.
-- Botón visible de **Reportar problema** en el mapa y durante la navegación.
+- **Menú ☰** con Ciclovía, Talleres y aire, Reportar problema, Mis rutas, Capas y opciones e idioma. Reportar también está en la navegación.
+- **Ciclovía dominical**: recorridos 2026 (16 corredores, 141 km; OpenStreetMap más los cambios anunciados por la ciudad), estado de hoy o fecha de la próxima (domingos y festivos de Colombia, 7 a. m. a 2 p. m.), lista de corredores y "Ir a la más cercana". Con **Planear mis rutas con la Ciclovía** (activo solo los domingos y festivos hasta las 2 p. m.) aparece la ruta **Por la Ciclovía** y los tramos sobre ella cuentan como sin carros; fuera de horario la app avisa que esos tramos tienen carros.
 - Español e inglés (según el idioma del teléfono, se cambia en Capas y opciones).
 - Capa: red oficial de ciclorrutas (IDU).
 - **Aviso silencioso de reportes al navegar**: una línea pequeña bajo las indicaciones ("Hueco en 180 m"), sin voz; al pasar pregunta "¿sigue ahí?" con Sí / Ya no y desaparece sola si no respondes.
@@ -46,6 +47,10 @@ Without signal, reports and votes wait on the phone and are sent on the next syn
 `flag_stretch` ("this stretch is labelled wrong") and `usage_stats` (totals only). Each phone sends only its random id;
 no names, no start or end points. Riders can turn stats off in Capas y opciones, and test runs (`?sim=1` or `?nostats=1`)
 never send them. Usage is shown on a private dashboard that queries the database through the Supabase connector.
+
+### Ciclovía
+
+`data/ciclovia.geojson` is the network as it runs now (16 corridors, 141.46 km), made by `node scripts/fetch-ciclovia.mjs` and refreshed monthly by `.github/workflows/ciclovia.yml`. Lines come from OpenStreetMap's "Ciclovías de Bogotá" network relation (13430937, kept current by local mappers), plus `data/ciclovia-changes.json` for changes the city announced that OSM doesn't have yet (Av. Boyacá to Calle 183 from April 2026, Sur 4 Carrera 24 from July 2025, the June 2026 detour via Calle 92 and Carrera 15 while the Séptima is under works), plus the IDRD 2019 open-data layer only where neither covers a stretch. Names and official km per corridor: IDRD's 2025 map. Sur 5 (Porvenir – Av. Guayacanes) is listed but not drawn yet: add its line to `ciclovia-changes.json` once it is clear in OSM or from IDRD. "Por la Ciclovía" = BRouter (safety) to the best entry point + the Ciclovía line itself (16 km/h) + BRouter from the exit; entry and exit come from a Dijkstra search where Ciclovía metres cost 0.8 and straight-line access metres 1.7. Holidays follow Ley Emiliani (`holidaysCO`). Test: `node dev/v07-test.cjs <maplibre-dist> <out>`.
 
 ### Offline and install
 
