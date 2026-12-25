@@ -10,13 +10,20 @@ create table if not exists public.heartbeat (
 alter table public.heartbeat enable row level security; -- no policies: only the function below touches it
 insert into public.heartbeat (id) values (1) on conflict do nothing;
 
+-- Writes at most once every 10 minutes (migration keep_alive_rate_limit), so public callers can't
+-- generate unbounded write load; extra calls just return the last beat.
 create or replace function public.keep_alive()
 returns timestamptz
 language sql
 security definer
 set search_path = public
 as $$
-  update public.heartbeat set beats = beats + 1, last_beat = now() where id = 1 returning last_beat;
+  with w as (
+    update public.heartbeat set beats = beats + 1, last_beat = now()
+    where id = 1 and last_beat < now() - interval '10 minutes'
+    returning last_beat
+  )
+  select coalesce((select last_beat from w), (select last_beat from public.heartbeat where id = 1));
 $$;
 revoke all on function public.keep_alive() from public;
 grant execute on function public.keep_alive() to anon, authenticated;
