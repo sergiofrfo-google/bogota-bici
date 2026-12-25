@@ -1,13 +1,15 @@
-# Keeps the free Supabase project from pausing. Supabase pauses free projects after about a week with
-# little database activity, which would quietly stop shared reports while few riders use the app.
-# Once a day this asks the database for the report list (the same public call the app makes).
+# Keeps the free Supabase project from pausing. Supabase pauses free projects that get "too few user
+# queries" over 7 days, which would quietly stop shared reports while few riders use the app.
+# One read a day was NOT enough (pause warnings on 2026-12-10 and 2026-12-25), so this now runs every
+# 4 hours and each run makes a small write (keep_alive heartbeat, supabase/keep-alive.sql) plus the
+# same public report-list read the app makes. Public repo, so Actions minutes are free.
 # Note: GitHub turns off scheduled workflows in a repository with no commits for 60 days; it emails the
 # owner first, and one click on "Enable workflow" (Actions tab) turns it back on.
 name: Keep reports database awake
 
 on:
   schedule:
-    - cron: '17 11 * * *'   # every day, 6:17 AM in Bogotá
+    - cron: '17 */4 * * *'   # every 4 hours (1:17, 5:17, 9:17 ... in Bogotá)
   workflow_dispatch:
 
 permissions: {}
@@ -17,16 +19,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Ask Supabase for the report list
+      - name: Heartbeat write and report list read
         env:
-          URL: https://xyxalfmyethcsyrurmkf.supabase.co/rest/v1/rpc/list_reports
+          BASE: https://xyxalfmyethcsyrurmkf.supabase.co/rest/v1/rpc
           KEY: sb_publishable_lqEWRpuUlZsWYmGzqmSUlQ_lmz2yuEV   # public key, the same one the app uses
         run: |
+          call() {
+            curl -s -o /tmp/out.json -w '%{http_code}' -X POST "$BASE/$1" \
+              -H "apikey: $KEY" -H 'Content-Type: application/json' -d '{}'
+          }
           for i in 1 2 3; do
-            code=$(curl -s -o /tmp/out.json -w '%{http_code}' -X POST "$URL" \
-              -H "apikey: $KEY" -H 'Content-Type: application/json' -d '{}')
-            echo "Attempt $i: HTTP $code"
-            if [ "$code" = "200" ]; then echo "Reports listed: $(grep -o '"id"' /tmp/out.json | wc -l)"; exit 0; fi
+            hb=$(call keep_alive); echo "Attempt $i: keep_alive HTTP $hb $(cat /tmp/out.json)"
+            lr=$(call list_reports); echo "Attempt $i: list_reports HTTP $lr"
+            if [ "$hb" = "200" ] && [ "$lr" = "200" ]; then exit 0; fi
             sleep 30
           done
           echo "::error::Supabase did not answer. The project may be paused: open supabase.com, project bogota-bici, Resume."
