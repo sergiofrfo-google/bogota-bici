@@ -60,8 +60,9 @@ so Android offers a real install; iPhone users get instructions in Capas y opcio
 
 ### Keeping the database awake
 
-Supabase pauses free projects after about a week with little activity. `.github/workflows/keep-awake.yml` asks for the report
-list once a day. GitHub turns off scheduled workflows in a repository with no commits for 60 days (it emails first);
+Supabase pauses free projects after about a week with little activity. `.github/workflows/keep-awake.yml` runs every 4 hours:
+it writes a tiny heartbeat (`keep_alive()`, see `supabase/keep-alive.sql`) and asks for the report list. One read a day was
+not enough (pause warnings in Dec 2026). GitHub turns off scheduled workflows in a repository with no commits for 60 days (it emails first);
 re-enable it from the Actions tab.
 
 Open a route directly with `?a=lat,lng&b=lat,lng&an=Name&bn=Name&m=infra|balanced|fast`, plus `&v=lat,lng;lat,lng&vn=Name` for via points.
